@@ -229,6 +229,11 @@ SURFACE_BUCKETS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("game / addon paths", re.compile(r"[\\/](?:Interface|AddOns|WTF|Textures|zip2\.0)\b", re.I)),
     ("config and data files", re.compile(r"\.(?:json|dat|lua|zip|ini|xml|tbl|toc)$", re.I)),
     ("keys and sessions", re.compile(r"cardkey|expiretime|activatetime|sessions", re.I)),
+    # anything API-shaped that no named family claimed, so a name outside the curated
+    # list still shows up instead of vanishing from the report
+    ("other api-like names", re.compile(
+        r"^(?=[A-Za-z0-9]{10,}$)(?=[^\s]*[a-z][A-Z])(?=[^\s]*[a-z]{3})[A-Z][A-Za-z0-9]*$"
+    )),
 )
 
 

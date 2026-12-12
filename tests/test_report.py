@@ -65,6 +65,7 @@ def test_report_lists_the_application_surface(tmp_path):
             {"text": "OpenProcess"},
             {"text": "WinHttpOpen"},
             {"text": "SetWindowsHookExW"},
+            {"text": "DeviceIoControl"},
         ]
     }
     _record(ws, "strings", "artifacts/strings.json", "pass", payload=json.dumps(strings))
@@ -84,6 +85,9 @@ def test_report_lists_the_application_surface(tmp_path):
     assert "`OpenProcess`" in summary
     assert "`WinHttpOpen`" in summary
     assert "`SetWindowsHookExW`" in summary
+    # a name outside every curated family must still be listed
+    assert "other api-like names" in summary
+    assert "`DeviceIoControl`" in summary
     assert "`.text`" not in summary
     # the packer/format noise must not crowd out the app strings
     assert "`AutoHelp Client/1.0`" in summary

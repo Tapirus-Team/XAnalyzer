@@ -55,6 +55,9 @@ MCP 等价：`xa_init` → `xa_triage` → `xa_route` → `xa_strings`。
 | game / addon paths | `\Interface\AddOns`、`\WTF\Account` 等 | 目标目录布局 |
 | config and data files | `*.json`、`*.dat`、`*.lua`、`*.zip` | 配置与资源 |
 | keys and sessions | `CardKey`、`expiretime`、`sessions` | 授权/会话字段 |
+| other api-like names | 未被上述桶认领的 API 形名字（`^[A-Z][A-Za-z0-9]{9,}$` 且含驼峰与小写段） | 兜底桶：不在白名单的 API 也不会被丢掉 |
+
+- 兜底桶保证“不在具名桶里的 API 名”仍然出现在报告里（`(+N more)` 给出总数）；完整名单在 `artifacts/strings.json`。非 API 文本（UI 文案、错误消息）不单独分桶，也只在 JSON 里。
 
 - 桶名是字符串的分类读数，不是运行验证；以 `xa report` 的实际输出为准（实现见 `src/xanalyzer/report.py` 的 `SURFACE_BUCKETS`，本表可能滞后）。
 - 回答“这程序是干什么的”时逐条引用命中的字符串或 API 名（`OpenProcess`、`WinHttpSendRequest`、`\Interface\AddOns`）。这些 API 名来自样本字符串，不是导入表证据；字符串只证明字面量存在，不证明它被调用，没有运行证据的行为写 `likely` 或 NOT_RUN。
