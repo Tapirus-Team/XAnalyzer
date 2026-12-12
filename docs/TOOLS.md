@@ -1,0 +1,145 @@
+# 工具适配
+
+所有二进制由 `scripts/build_tools.ps1` 构建并复制到 `bin/`；`xa doctor` 探测后再决定能力开关。路径解析顺序：环境变量 > `config/xanalyzer.toml` > 自动发现 > 内置默认。
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/build_tools.ps1            # 构建缺失工具
+powershell -ExecutionPolicy Bypass -File scripts/build_tools.ps1 -Check     # 只检查已存在的二进制
+powershell -ExecutionPolicy Bypass -File scripts/build_tools.ps1 -Only fast-decomp,xa-emu
+powershell -ExecutionPolicy Bypass -File scripts/build_tools.ps1 -Rebuild   # 强制重编 unthemidator 等
+```
+
+| feature | 依赖 | 缺失后果 |
+| --- | --- | --- |
+| `native_decompile` | `bin/fast-decomp.exe` | `decompile:open` 记 NOT_RUN |
+| `emu_pe` | `bin/xa-emu.exe` 且 `--capabilities --json` 返回 `pe=true` | PE 模拟不可用，code 模式仍可用 |
+| `pe_unpack_vmp` | `bin/vmp-unpack.exe` + `3rdparty/vmp-lazy-unpack/catalog/{catalog.json,ntdll.dll}` | `unpack.vmp_unavailable` |
+| `pe_unpack_themida` | `bin/unthemidator.exe` 且其目录下有 `catalog.json`、`catalog_32.json` | `unpack.themida_unavailable` |
+| `tvm_devirt` | `.venvs/tvm` 能 import `capstone`、`llvmlite` | TVM stage 记 NOT_RUN |
+| `android` | `bin/rust_ASC.exe` | `apk.unavailable` |
+| `yara` | Python 包 `yara-x` | `xa doctor` required 检查失败；编译阶段报 `yara_x missing` |
+
+required：`fast-decomp`、`xa-emu`、`yara-x`、Python 依赖（`lief`、`capstone`、`mcp`、`yara_x`）。optional：`rust_ASC`、`vmp-unpack`、`unthemidator`、`tvm-python`；`xa doctor --strict` 时 optional 缺失也退出 1。
+
+## 1. fast-decomp
+
+- 构建：`cargo build --release -p fd-cli`（`3rdparty/fast-decomp/rust-toolchain.toml` 激活 1.100.0），产物复制为 `bin/fast-decomp.exe`；探测命令 `--version`。
+- 关键参数：`project init <binary> --dir <dir>`；`serve <binary> --project <dir> [--jobs N]`，stdin/stdout 一行一个 JSON 请求，`token` 是项目变更计数。
+- 坑：
+  - 只支持 x86-64 PE/ELF；32 位 x86 与 ARM64 在 `decompile:open` 前报 `native.arch`，交接 ida/ghidra/binja。
+  - `decompile` 文本可能超过 60,000 字节，用 `max_bytes`/`offset` 翻页；`truncated` 时看 `next_offset`。
+  - `likely`、`__unknown`、`goto` 是正常输出，不是错误。
+  - 大程序冷启动可达 20s+；MCP 里会话按 workspace 缓存，空闲 30 分钟后关闭，脱壳成功后旧会话失效。
+  - stdout 是协议，日志只收 stderr；项目目录用 `--dir` 指到 `artifacts/decompile/<binary>.fdproj`，已存在时不重复 `project init`。
+- 入口：`xa fd`（CLI 每次开关会话）、`xa_fd`（MCP 常驻会话）；`xa yara suggest` 需要 opcode 候选时会临时开会话取函数表。
+
+## 2. rust_ASC
+
+- 构建：`git submodule update --init --recursive`（`radguard` 钉住提交）→ `cargo build --release` → `bin/rust_ASC.exe`；探测命令 `--help`，取首行做版本。
+- 关键参数：`listclass|liststring|listmethod|getclass|getmanifest|findrefs|export <args>`，`--thread N` 必须紧跟子命令。
+- 坑：
+  - `getclass -o <file>` 会同时把源码打印到 stdout；适配器忽略 stdout、从文件读。
+  - `findrefs string` 是大小写敏感的字节子串匹配（`memchr`，不是正则）；`findrefs type` 也按子串匹配 type descriptor，习惯上写完整 descriptor（`Lcom/a/B;`）；`findrefs extends/impl` 是精确 descriptor 相等；`--prefix`（`listclass`/`export`）是字面前缀；`findrefs method/field` 只报引用点，`getclass` 才是定义。
+  - `findrefs type` 只覆盖 const-class、check-cast、instance-of、new-instance、new-array、filled-new-array 的类型操作数，不是类定义搜索。
+  - R8/D8 常量内联会让字段/常量引用 0 命中；改查调用方法体的反编译源码，不要据此判定“未使用”。
+  - 只读 DEX/APK，不解析 ELF、resources、assets；native `.so` 交接。
+  - `export` 只接受 `<apk> <output_dir>`，没有过滤参数；带过滤时 XAnalyzer 复用 `listclass --prefix` + `getclass` 循环写到目标目录。
+  - `radguard` 子模块缺失时 `features.android=false`，APK stage 记 NOT_RUN。
+
+## 3. vmp-unpack
+
+- 构建：`cargo build --release`（`.cargo/config.toml` 把 target 目录重定向到 `artifacts/release/`），依赖 git 版 `x86rc-emu`（`Cargo.lock` 钉住 `d9f9995`）；`catalog/catalog.json` 与 `ntdll.dll` 必须已在仓库内。
+- 关键参数：`vmp-unpack <sample> <out> [--32bit] [--verbose]`；适配器在 PE32 时自动加 `--32bit`，`xa unpack --trace` 时加 `--verbose`，cwd 设为 `artifacts/unpack/vmp`。
+- 坑：
+  - 没有 `--help`/`--version`：`--help` 会被判为未知参数；`xa doctor` 只检查“文件存在且可执行”，版本记 `unknown`，不要跑 `--help` 探活。
+  - `--verbose` 才会写 `scratch/trace_<millis>/`，落点由 cwd 决定。
+  - 元数据固定写在 `<out>.imports.json`，顶层是 `{image_base, imports: {module: [{symbol, iat_rva, iat_va, runtime_address}]}}`；只有模块/条目统计，没有 unresolved 字段。
+  - 导入模块解析只查“输入文件旁边的同名 DLL”，catalog 是快照：遇到 `module missing from catalog <dll>` 时 wrapper 把样本复制到 `artifacts/unpack/vmp/input/`，把该 DLL 从样本目录或 `System32` 放到同级后重试（≤8 个）。实测 `WINSPOOL.DRV` 不在 catalog，补上后 5s 完成 26.1 MB dump；DLL 只用于导出元数据，不执行任何代码。
+  - 不 devirtualize；wrapper/encoded import 的线索在 dump 的 `.idata`/`.devirt` 节与反编译阶段。
+  - `.fptable` 是 UCRT 的函数指针缓存节（Windows SDK 10.0.26100 起），**不是**保护器特征，不要加进 protector 规则；常见打包布局是原始节 `raw_size==0` + 匿名可执行节 + 入口落在匿名节（triage 记为 `generic-packer`，route 为 `unsupported`，不指家族）。
+  - `vmp-unpack` 的成功判据是模拟执行进入被写过的 packed range（`EmulationReachedUnpackedEntry`），没有 VMProtect 签名检查，版本一律 `unknown`；dump 通过只表示“认领成功”。真正入口看 `--trace` 的 `trace_*/events.jsonl`，wrapper 写进 `summary.oep` 与 stage summary（`OEP 0x… (from trace)`）；dump 的 `AddressOfEntryPoint` 仍是壳 stub。
+  - `Catalog::open` 的 project root 来自编译期 `CARGO_MANIFEST_DIR`，仓库移动后要重新构建，不能只拷二进制。
+
+## 4. unthemidator
+
+- 构建：`cmake -S 3rdparty/unthemidator -B 3rdparty/unthemidator/build -DCMAKE_BUILD_TYPE=Release` → `cmake --build ... --config Release`；把 exe 与 `static/*.json` 复制到 `bin/`。
+- 关键参数：`unthemidator <sample> --out-file <out> --imports-file <json> --vms-file <json> [--license-file <f>] [--vm-depth N] [--no-loader] [--no-imp] [--no-startup]`。
+- 坑：
+  - `catalog.json`/`catalog_32.json` 与 `modules/` 相对 **CWD** 打开；适配器把 cwd 设为 exe 所在目录（`bin/`），不依赖 exe 路径。
+  - 输入 `.sys` 才按内核驱动解析；其它扩展名按用户态处理。
+  - WinLicense 需要 `--license-file`；没有 license 时失败是预期，不要重试。
+  - `--vm-depth` 默认 0；只脱壳时不要开深 VM 探索。
+  - 版本从 stdout 的 `Detected Themida version:` 解析；`imports.json`、`vms.json` 都是 JSON 数组（可为空）。
+  - `vms.json` 是 VM 入口清单，不是还原后的代码；不 devirtualize。
+
+## 5. tvm-recover
+
+- 构建：`uv venv --python 3.13 .venvs/tvm`，再 `uv pip install -r 3rdparty/tvm-recover/requirements.txt llvmlite==0.50.0 z3-solver`。
+- 运行方式：`tools/tvm_bridge.py` 在 tvm venv 里执行，`PYTHONPATH` 前置 `<tvm_root>/engine`，cwd 为 `engine/`；命令 `scan <module>`、`devirt <module> --out DIR [--root 0x..] [--steps N] [--blocks N]`、`info <module>`，stdout 只输出一个 JSON。
+- 坑：
+  - 必须 Python 3.13；缺 venv 报 `tvm.python`。
+  - `scan` 在没有 `.tvm0` 时返回 `tvm0:null, roots:[]`，不是错误；只有存在 `.tvm0` 才调用 `module_roots`。
+  - `devirt` 需要 `.tvm0`，否则 `devirt.no_tvm0`；每条 listing 写 `0x<root>.txt` 与 `0x<root>.guest-state.json`。
+  - `TVM_STEPS`/`TVM_BLOCKS` 只在显式 `--steps`/`--blocks` 时设置；默认沿用上游预算（1,500,000 步、512 块），不要自行压低。
+  - `truncated` 的 listing 是下界，不是完整函数。
+  - `write-devirt.ps1` 需要 MSVC 的 `link.exe` 且必须排在 Git 的 `link.exe` 之前；适配器用 `vswhere` 定位并验证路径含 `Microsoft Visual Studio`，失败报 `tvm.msvc`。
+  - `miniload`/`diff_payload` 会运行打补丁的镜像，只能通过 `--allow-host-exec`（或 `XA_ALLOW_HOST_EXEC=1`）触发。
+
+## 6. x86rc-emu
+
+- 被 `vmp-unpack` 与 `tools/xa-emu` 共用；`tools/xa-emu/Cargo.toml` 用 `[patch]` 统一到 `3rdparty/x86rc-emu` 本地路径，`cargo tree` 只允许一个来源（脚本会校验）。
+- 能力边界：只支持整数指令；SSE/x87/AVX 触发 `unsupported`；中断/异常转 hook；没有系统/API 语义。
+- 接口：`Engine::emu_start(begin, until, timeout, count)`、`set_exits`；instrumented 路径达到 count 时返回 `StopReason::Requested`，由 `xa-emu` 规范化为 `limit`。
+
+## 7. yara-x
+
+- 依赖：Python 包 `yara-x==1.23.0`（`pyproject.toml` 固定）；探测用 `importlib.metadata.version("yara-x")` + `yara_x.Compiler()`，模块本身没有 `__version__`。
+- 关键入口：`Compiler.add_source(text)` + `build()`；`Scanner(rules).scan_file(path)`。
+- 坑：
+  - 规则源必须 ASCII；中文注释/描述会导致编译失败，`description` 也只写 ASCII。
+  - `add_source` 自己会抛 `CompileError`，异常与 `errors()`/`warnings()` 都要处理；错误统一成 `{title,text,line,column,code}`。
+  - 单文件超过 1GB 直接跳过，记录在 scan 结果的 `skipped` 里。
+  - 不扫原始 APK 判内容；扫提取后的 `classes*.dex`/`.so`。
+  - YARA-X 与旧 YARA 语法有差异，只用 `rules/protectors.yara` 与生成模板里的保守语法（字符串、hex、`uint16/uint32`、`of them`）。
+- 门禁：`yara.features`（draft 至少有 1 条规则且编译通过；没有独特候选时为空 draft → `partial`）、`yara.compile`、`yara.validate`（命中目标 + baseline 0 命中）。APK 工作区用 DEX 守卫，目标为提取的 `classes*.dex`。
+
+## 8. xa-emu
+
+- 构建：`cargo build --release`（`tools/xa-emu`）；`pe` 是默认 feature 并依赖 `vmp-unpack`，构建失败时回退 `cargo build --release --no-default-features`（code-only，`features.emu_pe=false`）。
+- 命令面：`xa-emu run --image <pe> [...]`、`xa-emu run --code <bin> --base <addr> [...]`、`xa-emu --version`、`xa-emu --capabilities [--json]`（输出 `{"code":true,"pe":<bool>}`）。
+- 选项：`--start/--until/--arg/--reg NAME=VALUE/--stack/--max-steps/--timeout-ms/--trace FILE/--dump FILE/--watch-writes/--watch-regs NAME,.../--reads FILE/--writes FILE/--json`；默认 1,000,000 步、10s、trace 上限 2,000,000 条、写记录 100,000 条、栈 dump 上限 1MB、最多 16 个 `--arg`。
+- `--watch-regs r9,r10`：每条 trace 记录带上这些寄存器在该指令执行前的值（`{"seq","rip","len","bytes","regs":{...}}`）；名字来自 `BIT64.gpr`（16 个通用寄存器 + `rip`），额外支持 `eflags`/`rflags`（`Register::Eflags`，CF=bit0、ZF=bit6、SF=bit7、OF=bit11）。不带该参数时 trace 保持旧形状（不写 `regs` 字段）。用于定位 VM 解释器的 IP/SP/密钥寄存器，例如 `xa emu run --ws <ws> --mode pe --start <OEP> --watch-regs r9,r10 --json` 后按 `jmp rsi` 的下一跳取出 `regs.r9`，即 VM 字节码指针。
+- `--reads FILE` / `--writes FILE`：把每次内存读/写落成 JSONL（`{"seq","address","size","value"}`，读的 `value` 是实际读出的字节（hex、空格分隔），`size` 是访问宽度、`len` 是 `value` 里实际捕获的字节数（≤ 64；两者不等即发生截断），写的 `value` 是整数；引擎对 Read 回调传的 `value` 恒为 0，故读值在 hook 内用 `mem_read` 取），读上限 2,000,000 条、写上限 100,000 条，超过静默截断；`--writes` 等价于 `--watch-writes` 并落盘。`r9`(=VM ip) 窗口内的读记录给出每条 VM 指令读取的记录字节，`r9` 到下一次分派的增量即指令长度。
+- PE 模式（`xa emu --mode pe` / `xa-emu run --image`）：起始默认 `env.entry`，`--start` 小于 image_base 时按 RVA（`image_base + value`）处理；前 4 个 `--arg` 写 `Rcx/Rdx/R8/R9`，第 5+ 个写 `rsp+0x28+8*i`；`--reg` 在参数之后写入，可覆盖参数寄存器；PE32 返回 `emu.arch`，`.sys` 返回 `emu.kernel_unsupported`；imports 映射到 vmp-unpack catalog 的合成 stub，不是真实 WinAPI。
+- code 模式（`xa emu --mode code` / `xa-emu run --code --base`）：栈基址 `0x5000_0000`，`rsp` 取栈顶下方 0x1000，`[rsp]` 写 sentinel `0xDEADBEEFDEADBEEF`；只接受 `--reg`，`--arg` 报用法错误。
+- `stop_reason`：
+
+| 取值 | 含义 | xa-emu 退出码 | `emu:run` 门禁 |
+| --- | --- | --- | --- |
+| `exit` | 命中 sentinel/`--until` | 0 | `pass` |
+| `halted` | 引擎停机 | 1 | `partial`（not_run） |
+| `timeout` | 超时 | 1 | `partial`（not_run） |
+| `limit` | 达到步数上限（含 `Requested`→count 规范化） | 1 | `partial`（not_run） |
+| `requested` | 显式停止 | 1 | `partial`（not_run） |
+| `unsupported` | 非整数指令（SSE/x87/AVX） | 3 | `fail` |
+| `invalid` | 非法指令（如 `ud2`） | 3 | `fail` |
+| `syscall`/`interrupt` | 执行到系统调用/中断 | 1 | `fail` |
+| `error` | 其它错误（导入缺失、PE 不可用等） | 1；`emu.arch`/`emu.kernel_unsupported`/`emu.io`/`emu.parse` 为 2 | `fail` |
+
+包装层：`xa emu run` 记录 `emu:run`，gate 为 `emu.run`；`xa emu diff` 同样记录在 `emu:run` 下，gate 为 `emu.diff`，只有两边都 `exit` 才可能 `matches`，`--compare-stack` 时才比较栈 dump 哈希。CLI 退出码：`exit` → 0；`invalid`/`unsupported` → 3；其它失败 → 1。`diff` 的任一侧硬失败（`invalid`/`unsupported`/`syscall`/`interrupt`/`error`）记 `failed`，只有 `limit`/`timeout` 这类提前停止才记 `partial`。MCP 的 `xa_emu` 先检查 `features.emu_pe`，不可用返回 `emu.pe_unavailable`。产物在 `artifacts/emu/<run-id>/{result.json,trace.jsonl,memory.bin}`，请求时另加 `reads.jsonl` / `writes.jsonl`。
+
+## 9. 环境变量与样本门控
+
+| 变量 | 作用 |
+| --- | --- |
+| `XA_HOME` | 仓库根目录 |
+| `XA_WORKSPACES` | workspace 根目录 |
+| `XA_FASTDECOMP` / `XA_RUST_ASC` / `XA_VMP_UNPACK` / `XA_UNTHEMIDATOR` / `XA_EMU` | 覆盖对应工具路径 |
+| `XA_TVM_ROOT` / `XA_TVM_PYTHON` / `TVM_MSVC_BIN` | tvm 仓库、Python 3.13 解释器、MSVC bin |
+| `XA_TIMEOUT_SEC` / `XA_UNPACK_TIMEOUT_SEC` / `XA_DEVIRT_VERIFY_TIMEOUT_SEC` | 默认 300 / 900 / 1800 秒 |
+| `XA_ALLOW_HOST_EXEC=1` | 等价 `--allow-host-exec`，允许 `devirt:verify` 运行补丁镜像 |
+| `XA_SAMPLE_VMP` / `XA_SAMPLE_THEMIDA` / `XA_SAMPLE_TVM` / `XA_SAMPLE_APK` | 集成测试样本门控，缺失时 `SKIPPED ... NOT_RUN (...)` |
+| `XA_SAMPLE_APK_PREFIX` | APK 集成测试里选包名的前缀 |
+| `XA_VERIFY_WRITE=1` | 只有它与 `XA_ALLOW_HOST_EXEC=1` 同时存在，TVM 差分测试才运行 |
+
+样本门控是 NOT_RUN 的来源，不是 PASS 的来源：没有真实样本、对应工具或授权时，测试跳过、stage 记 `not_run`，报告不得写成已验证。

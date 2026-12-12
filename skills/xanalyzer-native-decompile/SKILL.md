@@ -1,0 +1,67 @@
+---
+name: xanalyzer-native-decompile
+description: 用 fast-decomp 对已脱壳的 x86-64 PE/ELF 做会话式反编译、反汇编、交叉引用、全局/字符串/虚表查询与注释回写。当需要可读伪 C、调用关系或为下一阶段定位函数时使用。触发词：fast-decomp、xa fd、原生反编译、伪代码、交叉引用、函数列表。
+---
+
+# 原生反编译（fast-decomp）
+
+## 概述
+
+`xa fd` 在 workspace 里维护一个常驻 `fast-decomp serve` 会话（JSONL 协议），按需查询函数、伪 C、反汇编、xrefs、字符串、全局、类/虚表，并把注释写回项目。
+
+能力边界：
+
+- **只支持 x86-64 PE/ELF**；x86/ARM64 在 `decompile:open` 前会被 `GateError("native.arch")` 挡下，交接 ida/ghidra/binja skill。
+- `likely` / `__unknown` / `goto` 是上游输出的启发式标记，不是结论。
+- 反编译是静态结果，不做运行时证明。
+
+## 前置
+
+```powershell
+uv run xa doctor --json | jq .features.native_decompile
+```
+
+样本必须是**已脱壳**的 x86-64；有壳时先走 unpack skill。
+
+## 工作流
+
+```powershell
+uv run xa fd open          --ws <ws> --json                      # 建项目 + 启动会话，记录 functions 数
+uv run xa fd info          --ws <ws> --json                      # 格式/架构/函数数/token
+uv run xa fd functions     --ws <ws> --param limit=50 --json
+uv run xa fd decompile     --ws <ws> --param function=0x140001050 --json
+uv run xa fd decompile     --ws <ws> --param function=0x140001050 --param max_bytes=60000 --param offset=60000 --json
+uv run xa fd disasm        --ws <ws> --param address=0x140001050 --json
+uv run xa fd xrefs         --ws <ws> --param address=0x140001234 --json
+uv run xa fd strings       --ws <ws> --param grep=error --json
+uv run xa fd callers       --ws <ws> --param function=<name> --param depth=2 --json
+uv run xa fd annotate      --ws <ws> --records notes.json --json   # 注释写回项目
+uv run xa fd changes_since --ws <ws> --param token=<token> --json
+uv run xa fd project_check --ws <ws> --json
+```
+
+MCP 等价：`xa_fd(ws_path, op="decompile", params={"function": "0x140001050"})`；会话按 workspace 缓存，空闲 30 分钟自动关闭。
+
+op 白名单：`info/functions/decompile/disasm/xrefs/strings/globals/classes/class/vtables/callers/callees/common_refs/annotate/project_init/project_check/project_status/changes_since/help`。未知参数会被拒绝。
+
+## 门禁
+
+- `decompile:open` 的 `verification.result == "pass"`（`info.functions > 0`）才继续。
+- 覆盖率按**实际反编译过的函数**统计，不能写“全程序已分析”。
+- `likely`/未知块不得写进结论；需要断言时给出来源地址。
+- 大函数文本可能超过 60,000 字节：用 `max_bytes` + `offset` 翻页，不要假设一次返回全文。
+- 32 位/ARM64 明确交接，不在本工具流内硬做。
+- `native_decompile=false`、样本未脱壳或架构不支持时写 `NOT_RUN` 并说明交接目标，不得伪造函数结论。
+
+## 常见坑
+
+- 项目目录固定在 `artifacts/decompile/<binary>.fdproj`；已存在时复用，不要重复 init。
+- 大程序冷启动可能 20s+；MCP 侧超时不低于 600s。
+- `annotate` 需要 JSONL 记录文件（`--records`）；`--param record=` 只适合单条。
+- 会话 token 是项目变更计数，`changes_since` 用它做增量读取。
+
+## 交付物
+
+- `artifacts/decompile/<binary>.fdproj/`
+- `artifacts/decompile/session.json`（session stage 的 hash 证据）
+- 引用的函数地址/名称与结论

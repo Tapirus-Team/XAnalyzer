@@ -1,0 +1,143 @@
+"""Report rendering, evidence hashes, and honest NOT_RUN wording."""
+
+from __future__ import annotations
+
+import json
+
+from xanalyzer import report
+from conftest import pe_gnu_marker
+from xanalyzer.workspace import Workspace
+
+
+def _ws(tmp_path, sample):
+    return Workspace.create(sample, tmp_path / "ws")
+
+
+def _record(ws: Workspace, stage_id: str, artifact: str, result: str, payload: str = '{"ok": true}') -> dict:
+    target = ws.artifact_path(artifact)
+    target.write_text(payload, encoding="utf-8")
+    return ws.record_stage(
+        {
+            "id": stage_id,
+            "status": "ok" if result == "pass" else "partial",
+            "tool": "test",
+            "argv": ["test", stage_id],
+            "summary": f"{stage_id} recorded",
+            "artifacts": [artifact],
+            "verification": {"gate": f"test.{stage_id}", "result": result, "detail": "test detail"},
+        }
+    )
+
+
+def test_report_cites_evidence_and_marks_untried_stages(tmp_path):
+    ws = _ws(tmp_path, pe_gnu_marker())
+    _record(ws, "unpack:vmp", "artifacts/note.json", "pass")
+
+    built = report.build(ws)
+
+    assert built["ok"] is True, built["problems"]
+    text = ws.artifact_path(report.REPORT_REL).read_text(encoding="utf-8")
+    assert "# XAnalyzer report: pe-gnu-marker.exe" in text
+    assert "| E-001 | unpack:vmp | `artifacts/note.json` |" in text
+    assert "- vmp-unpack: ok (verification: pass)" in text
+    assert ws.manifest["sample"]["sha256"][:16] in text
+    assert "NOT_RUN (not attempted)" in text
+    assert "verification: pass" in text
+
+    stage = ws.latest("report")
+    assert stage is not None
+    assert stage["status"] == "ok"
+    assert stage["verification"]["result"] == "pass"
+
+
+def test_report_fails_when_an_artifact_changes(tmp_path):
+    ws = _ws(tmp_path, pe_gnu_marker())
+    _record(ws, "strings", "artifacts/note.json", "pass")
+    before = json.loads(ws.artifact_path("manifest.json").read_text(encoding="utf-8"))
+    assert before["stages"][0]["artifacts"][0]["sha256"]
+
+    ws.artifact_path("artifacts/note.json").write_text('{"ok": false}', encoding="utf-8")
+    built = report.build(ws)
+
+    assert built["ok"] is False
+    assert any("hash mismatch artifacts/note.json (stage strings)" in problem for problem in built["problems"])
+    stage = ws.latest("report")
+    assert stage["status"] == "failed"
+    assert stage["verification"]["result"] == "fail"
+    assert stage["error"]["code"] == "report.evidence"
+
+
+def test_superseded_attempts_are_not_evidence(tmp_path):
+    ws = _ws(tmp_path, pe_gnu_marker())
+    _record(ws, "strings", "artifacts/note.json", "pass")
+    _record(ws, "strings", "artifacts/note.json", "pass", payload='{"ok": false}')
+
+    built = report.build(ws)
+
+    assert built["ok"] is True, built["problems"]
+    text = ws.artifact_path(report.REPORT_REL).read_text(encoding="utf-8")
+    assert text.count("`artifacts/note.json`") == 1
+
+
+def test_last_writer_of_a_path_is_the_evidence(tmp_path):
+    ws = _ws(tmp_path, pe_gnu_marker())
+    _record(ws, "strings", "artifacts/note.json", "pass")
+    _record(ws, "triage:dump", "artifacts/note.json", "pass", payload='{"ok": false}')
+
+    built = report.build(ws)
+
+    assert built["ok"] is True, built["problems"]
+    text = ws.artifact_path(report.REPORT_REL).read_text(encoding="utf-8")
+    assert text.count("`artifacts/note.json`") == 1
+
+
+def test_report_can_be_rerendered(tmp_path):
+    ws = _ws(tmp_path, pe_gnu_marker())
+    _record(ws, "strings", "artifacts/note.json", "pass")
+
+    first = report.build(ws)
+    second = report.build(ws)
+
+    assert first["ok"] is True, first["problems"]
+    assert second["ok"] is True, second["problems"]
+    text = ws.artifact_path(report.REPORT_REL).read_text(encoding="utf-8")
+    assert "reports/report.md" not in text.split("## 8. Evidence")[1]
+
+
+def test_report_points_at_the_traced_oep(tmp_path):
+    ws = _ws(tmp_path, pe_gnu_marker())
+    _record(ws, "decompile:open", "artifacts/decompile/session.json", "pass")
+    ws.artifact_path("artifacts/decompile/session.json").write_text('{"ok": true}', encoding="utf-8")
+    ws.artifact_path("artifacts/unpack/vmp/summary.json").write_text(
+        '{"oep": "0x140312eb8"}', encoding="utf-8"
+    )
+
+    built = report.build(ws)
+
+    assert built["ok"] is True, built["problems"]
+    text = ws.artifact_path(report.REPORT_REL).read_text(encoding="utf-8")
+    assert "analysis start: OEP `0x140312eb8`" in text
+
+
+def test_missing_artifact_is_reported(tmp_path):
+    ws = _ws(tmp_path, pe_gnu_marker())
+    _record(ws, "strings", "artifacts/note.json", "pass")
+    ws.artifact_path("artifacts/note.json").unlink()
+
+    built = report.build(ws)
+
+    assert built["ok"] is False
+    assert any("missing artifacts/note.json" in problem for problem in built["problems"])
+
+
+def test_report_documents_how_the_pipeline_works(tmp_path):
+    ws = _ws(tmp_path, pe_gnu_marker())
+
+    report.build(ws)
+
+    text = ws.artifact_path(report.REPORT_REL).read_text(encoding="utf-8")
+    assert text.index("## 0. How this analysis is produced") < text.index("## 1. Protection diagnosis")
+    section = text.split("## 0. How this analysis is produced")[1].split("## 1. Protection diagnosis")[0]
+    for anchor in ("manifest.json", "verification.result", "GateError", "src/xanalyzer/tools/", "verify_evidence"):
+        assert anchor in section
+    assert "not a pass" in section

@@ -1,0 +1,31 @@
+[package]
+name = "xa-emu"
+version = "0.1.0"
+edition = "2021"
+description = "Controlled x86-64 emulation for XAnalyzer (x86rc-emu based)"
+
+[lib]
+name = "xa_emu"
+path = "src/lib.rs"
+
+[[bin]]
+name = "xa-emu"
+path = "src/main.rs"
+
+[features]
+default = ["pe"]
+pe = ["dep:vmp-unpack"]
+
+[dependencies]
+x86rc-emu = { path = "../../3rdparty/x86rc-emu" }
+vmp-unpack = { path = "../../3rdparty/vmp-lazy-unpack", optional = true }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+# vmp-unpack pulls x86rc-emu from git; force the single local checkout so the
+# engine types are identical.
+[patch."https://github.com/x86rc/x86rc-emu"]
+x86rc-emu = { path = "../../3rdparty/x86rc-emu" }
+
+[profile.release]
+opt-level = 3
