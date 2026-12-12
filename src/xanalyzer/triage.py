@@ -514,9 +514,12 @@ def choose_route(parsed: dict, candidates: list[dict]) -> tuple[str, str | None]
         )
     if parsed.get("arch") == "x86-64":
         return "native-x64", None
+    if parsed.get("format") == FORMAT_PE and parsed.get("arch") == "x86":
+        return "native-other", "PE32: `xa fd` decompiles it with the ghidra backend"
     return (
         "native-other",
-        f"arch {parsed.get('arch')} is outside fast-decomp (x86-64 only); hand off to ida/ghidra/binja skills",
+        f"arch {parsed.get('arch')} is outside the bundled backends "
+        "(fast-decomp x86-64, ghidra PE32); hand off to the ida/binja skills",
     )
 
 

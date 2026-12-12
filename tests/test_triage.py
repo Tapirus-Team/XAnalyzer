@@ -115,10 +115,16 @@ def test_rwx_section_is_evidence_only():
     assert route_of(shape)[0] == "native-x64"
 
 
-def test_native_other_route_carries_handoff_note():
+def test_pe32_route_points_at_ghidra():
     route, note = route_of(parsed([section(".text")], arch="x86"))
     assert route == "native-other"
-    assert "x86-64 only" in note
+    assert "ghidra" in note
+
+
+def test_arm64_route_carries_handoff_note():
+    route, note = route_of(parsed([section(".text")], arch="aarch64"))
+    assert route == "native-other"
+    assert "hand off" in note
 
 
 def test_apk_route():
