@@ -38,7 +38,7 @@ MCP：`xa_pipeline(sample, profile="auto", baseline=[...], verify=False, allow_h
 | stopped_at | 含义 | 下一步 |
 |---|---|---|
 | `null` | 全链跑完，`report.evidence` 通过 | 读 `reports/report.md` |
-| `needs_human` | 多个高置信度保护候选 | 把候选与证据给用户，选 `--profile vmp|themida` 重跑 |
+| `needs_human` | 多个高置信度保护候选 | 用 `xa unpack --ws <ws> --tool vmp`（或 `themida`）**显式选一次**；成功后 dump 变 active 并自带 `triage:dump`，再跑 `xa pipeline` / `xa report` 继续。不要用 `--profile`：路由是 `needs_human` 时它只会返回 `wrong_profile` |
 | `wrong_profile` | 指定 profile 与 triage 路由不符 | 按 `note` 里的路由换 profile，或改 `auto` |
 | `"<stage>"` 且 `ok=false` | 该阶段失败 | 看 `logs/<stage>-*.log`，按对应单阶段 skill 处理 |
 
@@ -70,7 +70,7 @@ profile 与路由的对应：`native-x64→native`、`vmp→vmp`、`themida→th
 - 失败阶段的 stderr 在 stage 记录的 `error.stderr_tail`，日志路径在 `artifacts[]`（`logs/<stage>-<stamp>.log`）；从 `xa status` 或 `manifest.json` 取，不要按固定文件名猜。
 - 在已完成 workspace 上重跑：只重跑 `triage` 并按需重建报告，**不会重做脱壳**；要重跑整链用新样本路径或 `xa init --force` 另开目录。
 - 忘了 `--baseline`：报告会写 `no baseline configured`，YARA 误报门禁等于没跑。
-- `--profile vmp` 对只看到 `rwx-section` 的样本会停在 `wrong_profile`，这是路由语义，不是失败。
+- `--profile vmp|themida` 只在 triage 路由就是该家族，或路由为 `unsupported` + `generic-packer` 时生效；对 `needs_human`、`native-x64` 只会得到 `wrong_profile`（路由语义，不是失败）。选保护器要用 `xa unpack --tool`，不是 `--profile`。
 - 同一 workspace 多次重跑会让 `stages[]` 累积（append-only），`xa status` 只取最新一条。
 
 ## 交付物
