@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from shutil import copy2
+
 from conftest import pe_gnu_marker
 from xanalyzer import pipeline, report
 from xanalyzer.workspace import Workspace
@@ -39,6 +41,29 @@ def test_auto_profile_follows_the_route(tmp_path):
     assert "yara:validate" in result["stages_run"]
     ws = Workspace.open(result["ws"])
     assert ws.latest("report") is not None
+
+
+def test_rerun_keeps_a_verified_dump_active(tmp_path, monkeypatch):
+    ws = Workspace.create(pe_gnu_marker(), tmp_path)
+    dump = ws.root / "active" / "dump.exe"
+    dump.parent.mkdir(parents=True, exist_ok=True)
+    copy2(ws.sample_path(), dump)
+    ws.set_active_sample("active/dump.exe")
+    ws.record_stage(
+        {
+            "id": "unpack:vmp",
+            "status": "ok",
+            "summary": "fake dump",
+            "verification": {"gate": "unpack.dump", "result": "pass", "detail": "test"},
+        }
+    )
+    monkeypatch.setattr(pipeline, "_run_auto", lambda ctx, stages_run: None)
+
+    pipeline.run(pe_gnu_marker(), profile="auto", ws_root=tmp_path)
+
+    # resetting to the packed original would leave the stage history saying the unpack
+    # succeeded while the active sample is the stub again
+    assert Workspace.open(ws.root).manifest["active_sample"] == "active/dump.exe"
 
 
 def test_profile_applies_allows_an_unknown_packer_family():

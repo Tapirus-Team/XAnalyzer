@@ -126,9 +126,11 @@ def run(
         toolchain = Toolchain(settings)
         toolchain.probe()
     ws = Workspace.create(sample, ws_root or toolchain.settings.workspaces)
-    # a previous unpack left the dump active; a pipeline run always starts from the
-    # sample the caller named, otherwise a rerun would analyze its own dump
-    ws.set_active_sample(ws.manifest["sample"]["workspace_path"])
+    # A dump from an earlier run stays active. Resetting to the packed original would
+    # re-triage the stub while the stage history still says the unpack succeeded, so
+    # the workspace would describe two different binaries at once.
+    if not _has_dump(ws):
+        ws.set_active_sample(ws.manifest["sample"]["workspace_path"])
     ctx = Context(
         ws,
         toolchain,
@@ -158,6 +160,14 @@ def run(
         )
     stopped = _run_plan(ctx, PLANS[profile], stages_run)
     return _finish(ws, ctx, stages_run, stopped_at=stopped, note=None)
+
+
+def _has_dump(ws: Workspace) -> bool:
+    """Whether an earlier run recorded a successful unpack."""
+    return any(
+        stage["id"].startswith("unpack:") and stage["status"] == "ok"
+        for stage in ws.manifest["stages"]
+    )
 
 
 def _profile_applies(profile: str, facts: dict) -> bool:
