@@ -136,8 +136,72 @@ def test_report_documents_how_the_pipeline_works(tmp_path):
     report.build(ws)
 
     text = ws.artifact_path(report.REPORT_REL).read_text(encoding="utf-8")
-    assert text.index("## 0. How this analysis is produced") < text.index("## 1. Protection diagnosis")
-    section = text.split("## 0. How this analysis is produced")[1].split("## 1. Protection diagnosis")[0]
+    assert text.index("## 10. How this analysis is produced") > text.index("## 1. Protection diagnosis")
+    section = text.split("## 10. How this analysis is produced")[1]
     for anchor in ("manifest.json", "verification.result", "GateError", "src/xanalyzer/tools/", "verify_evidence"):
         assert anchor in section
     assert "not a pass" in section
+
+
+def test_report_opens_with_sample_findings(tmp_path):
+    ws = _ws(tmp_path, pe_gnu_marker())
+    triage = {
+        "format": "PE",
+        "arch": "x86-64",
+        "entry": "0x0000000140001050",
+        "entry_in_exec": True,
+        "imports": {"count": 0},
+        "sections": [{"name": ".text"}],
+        "recommended_route": "native-x64",
+        "candidates": [{"name": "iat-obfuscation", "confidence": "medium", "evidence": ["no imports"]}],
+    }
+    strings = {
+        "entries": [
+            {"text": ".text"},
+            {"text": "This program cannot be run in DOS mode."},
+            {"text": "exported_mul"},
+        ]
+    }
+    inventory = {
+        "entry": "0x0000000140001050",
+        "total": 2,
+        "functions": [
+            {"address": "0x140001050", "name": "entry", "size": 42},
+            {"address": "0x140001080", "name": "exported_mul", "size": 16},
+        ],
+        "decompiled": [
+            {
+                "address": "0x140001050",
+                "name": "entry",
+                "size": 42,
+                "state": "ok",
+                "truncated": False,
+                "text": "int entry(void) { return 42; }",
+            }
+        ],
+    }
+    _record(ws, "triage", "artifacts/triage.json", "pass", payload=json.dumps(triage))
+    _record(ws, "strings", "artifacts/strings.json", "pass", payload=json.dumps(strings))
+    _record(
+        ws,
+        "decompile:open",
+        "artifacts/decompile/inventory.json",
+        "pass",
+        payload=json.dumps(inventory),
+    )
+
+    built = report.build(ws)
+
+    assert built["ok"] is True, built["problems"]
+    text = ws.artifact_path(report.REPORT_REL).read_text(encoding="utf-8")
+    assert text.index("## 0. Analysis summary") < text.index("## 1. Protection diagnosis")
+    summary = text.split("## 0. Analysis summary")[1].split("## 1. Protection diagnosis")[0]
+    assert "2 function(s)" in summary
+    assert "exported_mul" in summary
+    assert "no imports" in summary
+    notable = next(line for line in summary.splitlines() if line.startswith("- notable strings:"))
+    assert "exported_mul" in notable
+    assert "`.text`" not in notable
+    assert "DOS mode" not in notable
+    assert "| `0x140001050` | entry | 42 |" in text
+    assert "```c" in text and "int entry(void) { return 42; }" in text

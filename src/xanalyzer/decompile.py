@@ -44,6 +44,59 @@ def project_rel(sample: Path) -> str:
     return f"artifacts/decompile/{safe_name(sample.stem)}.fdproj"
 
 
+INVENTORY_REL = "artifacts/decompile/inventory.json"
+INVENTORY_FUNCTIONS = 200
+INVENTORY_DECOMPILES = 8
+INVENTORY_TEXT = 20000
+
+
+def _address_key(value: Any) -> int:
+    try:
+        return int(str(value), 16) if value else -1
+    except (TypeError, ValueError):
+        return -1
+
+
+def inventory(session: FastDecompSession, entry: str | None = None) -> dict:
+    """Function list plus the first few decompiled bodies, entry first.
+
+    The report cites this instead of reopening fast-decomp; bounded so a large
+    binary cannot turn one artifact into a megabyte dump.
+    """
+    listing = session.functions(limit=INVENTORY_FUNCTIONS)
+    functions = [
+        {"address": item.get("address"), "name": item.get("name") or "", "size": item.get("size")}
+        for item in listing.get("functions") or []
+    ]
+    entry_key = _address_key(entry)
+    ordered = sorted(
+        functions,
+        key=lambda item: (_address_key(item["address"]) != entry_key, _address_key(item["address"])),
+    )
+    decompiled: list[dict] = []
+    for item in ordered[:INVENTORY_DECOMPILES]:
+        try:
+            result = session.decompile(address=item["address"])
+        except XaError as exc:
+            decompiled.append({**item, "state": "error", "truncated": False, "text": "", "error": exc.message})
+            continue
+        text = str(result.get("text") or "")
+        decompiled.append(
+            {
+                **item,
+                "state": result.get("state"),
+                "truncated": bool(result.get("truncated")) or len(text) > INVENTORY_TEXT,
+                "text": text[:INVENTORY_TEXT],
+            }
+        )
+    return {
+        "entry": entry,
+        "total": int(listing.get("total") or len(functions)),
+        "functions": functions,
+        "decompiled": decompiled,
+    }
+
+
 def open(
     ws: Workspace,
     *,
@@ -79,6 +132,8 @@ def open(
         raise
 
     session_artifact = "artifacts/decompile/session.json"
+    artifacts = [session_artifact]
+    decompiled = 0
     if record_stage:
         # Ad-hoc sessions must not touch the artifact an earlier stage anchored its hash to.
         write_json(
@@ -91,6 +146,10 @@ def open(
                 "tool": str(exe),
             },
         )
+        inv = inventory(session, facts.get("entry"))
+        write_json(ws.artifact_path(INVENTORY_REL), inv)
+        artifacts.append(INVENTORY_REL)
+        decompiled = len(inv["decompiled"])
     functions = int((info or {}).get("functions") or 0)
     ok = functions > 0
     if not record_stage:
@@ -105,10 +164,10 @@ def open(
             "argv": [str(exe), "serve", str(sample), "--project", str(project_dir)],
             "exit_code": 0 if ok else 1,
             "summary": (
-                f"fast-decomp session open: {functions} functions, "
+                f"fast-decomp session open: {functions} functions, {decompiled} decompiled, "
                 f"format {info.get('format') if info else '?'}, token {session.token}"
             ),
-            "artifacts": [session_artifact],
+            "artifacts": artifacts,
             "verification": {
                 "gate": "decompile.session",
                 "result": "pass" if ok else "fail",
@@ -117,7 +176,12 @@ def open(
             "error": None
             if ok
             else {"message": "fast-decomp discovered no functions", "code": "decompile.empty"},
-            "data": {"functions": functions, "project": project_rel(sample), "token": session.token},
+            "data": {
+                "functions": functions,
+                "decompiled": decompiled,
+                "project": project_rel(sample),
+                "token": session.token,
+            },
         }
     )
     return session, info

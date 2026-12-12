@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import re
 import time
 from pathlib import Path
 
-from . import __version__
+from . import __version__, decompile
 from .errors import XaError
 from .util import read_json
 from .stages import (
@@ -59,7 +60,7 @@ def render(ws: Workspace) -> str:
     add(f"- size: {sample.get('size')} bytes")
     add("")
 
-    _how_it_works(ws, add)
+    _summary(ws, stages, add)
     _protection(ws, stages, add)
     _unpack(stages, add)
     _devirt(stages, add)
@@ -69,6 +70,8 @@ def render(ws: Workspace) -> str:
     _yara(stages, add)
     _evidence(ws, stages, add)
     _limits(add)
+    add("")
+    _how_it_works(ws, add)
     add("")
     return "\n".join(lines)
 
@@ -154,13 +157,115 @@ def _gate(record: dict | None) -> str:
     return f"verification: {result} (not a pass)"
 
 
+SECTION_STRING = re.compile(
+    r"^(?:\.(?:text|rdata|data|pdata|xdata|idata|edata|reloc|bss|tls)|UPX\d?|Rich)$", re.I
+)
+
+
+def _json_artifact(ws: Workspace, rel: str) -> dict | None:
+    path = ws.root / rel
+    if not path.is_file():
+        return None
+    try:
+        data = read_json(path)
+    except (OSError, ValueError, XaError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _notable_strings(ws: Workspace, limit: int = 8) -> list[str]:
+    """Strings that say something about the sample, not about the PE format."""
+    data = _json_artifact(ws, "artifacts/strings.json") or {}
+    found: list[str] = []
+    for entry in data.get("entries") or []:
+        text = str(entry.get("text") or "")
+        if len(text) < 8 or SECTION_STRING.match(text) or "cannot be run in DOS mode" in text:
+            continue
+        if text not in found:
+            found.append(text)
+        if len(found) >= limit:
+            break
+    return found
+
+
+def _summary(ws: Workspace, stages: dict, add) -> None:
+    """Facts an analyst reads first; every line comes from an artifact."""
+    add("## 0. Analysis summary")
+    add("")
+    sample = ws.manifest["sample"]
+    add(f"- sample: `{sample['original_name']}`, {sample.get('size')} bytes, sha256 `{sample['sha256'][:16]}`")
+    facts = _json_artifact(ws, "artifacts/triage.json") or {}
+    if facts:
+        imports = facts.get("imports") or {}
+        add(
+            f"- binary: {facts.get('format')} / {facts.get('arch')}, entry `{facts.get('entry') or '?'}` "
+            f"(in an executable section: {facts.get('entry_in_exec')}), "
+            f"{len(facts.get('sections') or [])} sections, {imports.get('count')} imports"
+        )
+        candidates = facts.get("candidates") or []
+        detail = (
+            "; ".join(
+                f"{c.get('name')} ({c.get('confidence')}"
+                + (f": {'; '.join(c.get('evidence') or [])}" if c.get("evidence") else "")
+                + ")"
+                for c in candidates
+            )
+            or "none"
+        )
+        add(f"- protector call: `{facts.get('recommended_route')}` — candidates: {detail}")
+    inventory = _json_artifact(ws, decompile.INVENTORY_REL)
+    if inventory:
+        decompiled = inventory.get("decompiled") or []
+        add(
+            f"- code: {inventory.get('total')} function(s) from fast-decomp, "
+            f"{len(decompiled)} decompiled (§4), entry `{inventory.get('entry') or '?'}` first"
+        )
+        names = [
+            f"`{item.get('name') or item.get('address')}`"
+            for item in (inventory.get("functions") or [])[:6]
+        ]
+        if names:
+            add("- functions: " + ", ".join(names))
+    noted = _notable_strings(ws)
+    if noted:
+        add("- notable strings: " + ", ".join(f"`{text}`" for text in noted))
+    draft = ws.root / "artifacts" / "yara" / "draft.yara"
+    validation = _json_artifact(ws, "artifacts/yara/validation.json")
+    if draft.is_file() or validation:
+        rules = 0
+        if draft.is_file():
+            try:
+                rules = sum(
+                    1 for line in draft.read_text(encoding="utf-8").splitlines() if line.startswith("rule ")
+                )
+            except OSError:
+                rules = 0
+        hits = len((validation or {}).get("hits") or [])
+        baseline = (validation or {}).get("baseline")
+        note = f"{len(baseline)} baseline sample(s)" if baseline else "no baseline configured"
+        add(f"- YARA: {rules} rule(s) drafted, {hits} hit the target, {note}")
+    missing = [
+        label
+        for stage_id, label in (
+            (STAGE_UNPACK_VMP, "unpacking (§2)"),
+            (STAGE_DEVIRT_SCAN, "devirtualization (§3)"),
+            (STAGE_EMU, "emulation (§5)"),
+            (STAGE_APK_RECON, "APK (§6)"),
+        )
+        if stages.get(stage_id) is None
+    ]
+    if missing:
+        add("- not attempted here: " + ", ".join(missing))
+    add("")
+
+
 def _how_it_works(ws: Workspace, add) -> None:
     """Explain the tool flow itself: manifest, gates, adapters, evidence."""
-    add("## 0. How this analysis is produced")
+    add("## 10. How this analysis is produced")
     add("")
-    add("This section documents the tool flow, not the sample: every later section is a projection of it.")
+    add("This section documents the tool flow, not the sample: every other section is a projection of it.")
     add("")
-    add("### 0.1 The manifest is the single source of truth")
+    add("### 10.1 The manifest is the single source of truth")
     add("")
     add(
         f"- `manifest.json` (schema {ws.manifest.get('schema', 1)}) holds the sample hashes, the active sample, "
@@ -177,7 +282,7 @@ def _how_it_works(ws: Workspace, add) -> None:
         "path therefore invalidates the old citation instead of silently inheriting it."
     )
     add("")
-    add("### 0.2 Gates turn refusals into recorded NOT_RUN")
+    add("### 10.2 Gates turn refusals into recorded NOT_RUN")
     add("")
     add(
         "- Adapters raise `GateError` when a precondition is missing: sample hash changed (`sample.hash`), "
@@ -188,14 +293,14 @@ def _how_it_works(ws: Workspace, add) -> None:
         "- The pipeline catches it and records the stage as `not_run` with `verification.result=not_run`. A "
         "fixed per-profile plan skips that stage and keeps going; the `auto` profile stops there (`_run_auto` "
         "returns the stage), because the next move is the operator's. `_gate()` renders every non-pass as "
-        "`not a pass`, which is what the tables below show."
+        "`not a pass`, which is what the tables above show."
     )
     add(
         "- `pipeline.run` either walks the `next[]` recommendations (profile `auto`, at most 40 steps) or a "
         "fixed per-profile plan (native/vmp/themida/tvm/apk), stopping at the first failed stage."
     )
     add("")
-    add("### 0.3 Tool adapters")
+    add("### 10.3 Tool adapters")
     add("")
     add(
         "- `config.Settings.load` resolves each binary: env override, then `config/xanalyzer.toml`, then "
@@ -218,7 +323,7 @@ def _how_it_works(ws: Workspace, add) -> None:
         "Python. Nothing re-implements a 3rdparty tool in Python."
     )
     add("")
-    add("### 0.4 Data flow and evidence")
+    add("### 10.4 Data flow and evidence")
     add("")
     add(
         "- `init -> triage -> route/profile -> plan stages -> report`. Each stage reads upstream artifacts and "
@@ -351,6 +456,41 @@ def _decompile(ws: Workspace, stages: dict, add) -> None:
     else:
         add(f"- annotations: {annotate['status']} ({_gate(annotate)})")
         add(f"  - {annotate.get('summary')}")
+    inventory = _json_artifact(ws, decompile.INVENTORY_REL)
+    if inventory:
+        functions = inventory.get("functions") or []
+        if functions:
+            add("")
+            add("| address | name | size |")
+            add("| --- | --- | --- |")
+            for item in functions[:40]:
+                add(f"| `{item.get('address')}` | {item.get('name') or '—'} | {item.get('size') or '—'} |")
+            if len(functions) > 40:
+                add("")
+                add(f"{len(functions) - 40} more function(s) are listed in the inventory artifact.")
+        budget = 24000
+        for item in inventory.get("decompiled") or []:
+            text = str(item.get("text") or "")
+            if not text or budget <= 0:
+                continue
+            shown = text[:8000]
+            budget -= len(shown)
+            flags = str(item.get("state") or "?")
+            if item.get("truncated"):
+                flags += ", truncated"
+            add("")
+            add(f"#### `{item.get('address')}` {item.get('name') or ''}".rstrip())
+            add("")
+            add(f"state: {flags}")
+            add("")
+            add("```c")
+            add(shown.rstrip())
+            add("```")
+        if not inventory.get("decompiled"):
+            add("")
+            add("No function body was decompiled into the inventory.")
+    else:
+        add("- inventory: NOT_RUN (no inventory artifact; rerun `xa fd open`)")
     add("")
     add("Coverage is reported per function read from the session; there is no whole-program claim.")
     add("")
