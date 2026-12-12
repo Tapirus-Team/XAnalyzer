@@ -531,6 +531,11 @@ def _decompile(ws: Workspace, stages: dict, add) -> None:
             add("")
             sample = ", ".join(f"`{item.get('address')}`" for item in unresolved[:5])
             add(f"- call targets that are not code (unresolved): {len(unresolved)} — {sample}")
+        thunks = inventory.get("thunks") or []
+        if thunks:
+            add("")
+            sample = ", ".join(f"`{item.get('address')}`" for item in thunks[:5])
+            add(f"- forwarding thunks skipped (their callees are shown instead): {len(thunks)} — {sample}")
     else:
         add("- inventory: NOT_RUN (no inventory artifact; rerun `xa fd open`)")
     add("")

@@ -48,6 +48,7 @@ INVENTORY_REL = "artifacts/decompile/inventory.json"
 INVENTORY_FUNCTIONS = 200
 INVENTORY_DECOMPILES = 8
 INVENTORY_TEXT = 20000
+THUNK_BYTES = 8
 
 
 def _address_key(value: Any) -> int:
@@ -57,13 +58,15 @@ def _address_key(value: Any) -> int:
         return -1
 
 
-def _decompile_one(session: FastDecompSession, item: dict) -> tuple[dict | None, str | None, list[str]]:
+def _decompile_one(session: FastDecompSession, item: dict) -> tuple[dict | None, str | None, list[str], bool]:
     try:
         result = session.decompile(address=item["address"])
     except XaError as exc:
-        return None, exc.message, []
+        return None, exc.message, [], False
     text = str(result.get("text") or "")
+    size = int(result.get("size") or 0)
     item["name"] = item.get("name") or str(result.get("name") or "")
+    item["size"] = item.get("size") or size
     body = {
         **item,
         "state": result.get("state"),
@@ -75,7 +78,10 @@ def _decompile_one(session: FastDecompSession, item: dict) -> tuple[dict | None,
         for call in result.get("callees") or []
         if call.get("kind") == "call" and call.get("address")
     ]
-    return body, None, callees
+    # A body that only forwards to another function says nothing about the sample;
+    # keep following its callees instead of spending a slot on it.
+    thunk = bool(callees) and 0 < size <= THUNK_BYTES
+    return body, None, callees, thunk
 
 
 def inventory(session: FastDecompSession, entry: str | None = None, oep: str | None = None) -> dict:
@@ -107,13 +113,17 @@ def inventory(session: FastDecompSession, entry: str | None = None, oep: str | N
             enqueue(address)
     decompiled: list[dict] = []
     unresolved: list[dict] = []
+    thunks: list[dict] = []
+    priority_keys = {_address_key(value) for value in (oep, entry) if value}
     index = 0
     while index < len(queue) and len(decompiled) < INVENTORY_DECOMPILES:
         item = queue[index]
         index += 1
-        body, error, callees = _decompile_one(session, item)
+        body, error, callees, thunk = _decompile_one(session, item)
         if body is None:
             unresolved.append({"address": item["address"], "error": error})
+        elif thunk and _address_key(item["address"]) not in priority_keys:
+            thunks.append({"address": item["address"], "name": body.get("name") or ""})
         else:
             decompiled.append(body)
         for address in callees:
@@ -128,9 +138,11 @@ def inventory(session: FastDecompSession, entry: str | None = None, oep: str | N
             if key in queued:
                 continue
             queued.add(key)
-            body, error, _ = _decompile_one(session, item)
+            body, error, _, thunk = _decompile_one(session, item)
             if body is None:
                 unresolved.append({"address": item["address"], "error": error})
+            elif thunk:
+                thunks.append({"address": item["address"], "name": body.get("name") or ""})
             else:
                 decompiled.append(body)
     functions = [
@@ -152,6 +164,7 @@ def inventory(session: FastDecompSession, entry: str | None = None, oep: str | N
         "functions": functions,
         "decompiled": decompiled,
         "unresolved": unresolved,
+        "thunks": thunks,
     }
 
 
