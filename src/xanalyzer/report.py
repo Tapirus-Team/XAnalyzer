@@ -197,9 +197,28 @@ def _usable_string(text: str) -> bool:
 
 
 SURFACE_BUCKETS: tuple[tuple[str, re.Pattern[str]], ...] = (
-    ("http", re.compile(r"https?://|Content-Type|User-Agent|application/json", re.I)),
-    ("endpoints", re.compile(r"^/(?=[^\s]*[a-z]{4})[\w./-]{2,}$")),
-    ("registry", re.compile(r"^(?:HKEY|Software\\|SOFTWARE\\)")),
+    ("http client", re.compile(r"https?://|Content-Type|User-Agent|application/json|^WinHttp\w+$", re.I)),
+    ("process memory", re.compile(
+        r"^(?:OpenProcess|ReadProcessMemory|WriteProcessMemory|VirtualAlloc(?:Ex)?|"
+        r"VirtualProtectEx|Nt(?:Read|Write|Allocate|Query)VirtualMemory|"
+        r"Nt(?:Suspend|Resume)Process|EnumProcessModules|GetModuleInformation|"
+        r"CreateToolhelp32Snapshot|Process32(?:First|Next)W?|GetModuleFileNameExW?)$"
+    )),
+    ("input hooks and windows", re.compile(
+        r"^(?:SetWindowsHookEx[AW]?|GetAsyncKeyState|GetKeyboardState|GetKeyState|"
+        r"GetForegroundWindow|EnumWindows|GetWindowThreadProcessId|GetWindowText[AW]?)$"
+    )),
+    ("certificates and hashing", re.compile(r"^(?:Crypt\w+|PFXImportCertStore|Cert\w+)$")),
+    ("registry writes", re.compile(
+        r"^Reg(?:CreateKeyEx[AW]?|SetValueEx[AW]?|QueryValueEx[AW]?|EnumValue[AW]?|"
+        r"DeleteValue[AW]?|EnumKeyEx[AW]?|OpenKeyEx[AW]?|CloseKey)$"
+    )),
+    ("child processes", re.compile(
+        r"^(?:ShellExecute(?:Ex)?[AW]?|CreateProcess[AW]?|WinExec)$"
+    )),
+    # a real endpoint carries a lowercase vowel run; /A3YAUAR and /Qppb3 do not
+    ("endpoints", re.compile(r"^/(?=[^\s]*[a-z]*[aeiou][a-z]{2})[A-Za-z][\w./-]*$")),
+    ("registry paths", re.compile(r"^(?:HKEY|Software\\|SOFTWARE\\)")),
     ("analysis tool names", re.compile(
         r"^(?:x64dbg|x32dbg|ollydbg|ida|windbg|cheatengine|wireshark|fiddler|charles|"
         r"burpsuite|httpdebugger|tcpview|procmon|procexp|processhacker|apimonitor|scylla)"
@@ -268,7 +287,8 @@ def _application_surface(ws: Workspace, per_bucket: int = 4) -> list[tuple[str, 
 
 
 def _wordlike(text: str) -> int:
-    return 0 if re.search(r"[a-z]{4,}", text) else 1
+    """0 when the string carries lowercase letters, 1 for all-caps packer tokens."""
+    return 0 if re.search(r"[a-z]", text) else 1
 
 
 def _summary(ws: Workspace, stages: dict, add) -> None:
