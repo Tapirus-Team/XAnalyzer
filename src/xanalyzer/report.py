@@ -181,25 +181,94 @@ def _json_artifact(ws: Workspace, rel: str) -> dict | None:
     return data if isinstance(data, dict) else None
 
 
-def _notable_strings(ws: Workspace, limit: int = 8) -> list[str]:
-    """Strings that say something about the sample, not about the PE format."""
+def _usable_string(text: str) -> bool:
+    """A string that could describe the sample rather than the PE header."""
+    if len(text) < 4 or len(text) > 100:
+        return False
+    if SECTION_STRING.match(text) or "cannot be run in DOS mode" in text:
+        return False
+    if text.startswith("<?xml") or "xmlns=" in text:
+        return False
+    if not LETTER_RUN.search(text):
+        return False
+    if sum(1 for char in text if not char.isalnum() and char != "_") / len(text) > 0.5:
+        return False
+    return True
+
+
+SURFACE_BUCKETS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("http", re.compile(r"https?://|Content-Type|User-Agent|application/json", re.I)),
+    ("endpoints", re.compile(r"^/(?=[^\s]*[a-z]{4})[\w./-]{2,}$")),
+    ("registry", re.compile(r"^(?:HKEY|Software\\|SOFTWARE\\)")),
+    ("analysis tool names", re.compile(
+        r"^(?:x64dbg|x32dbg|ollydbg|ida|windbg|cheatengine|wireshark|fiddler|charles|"
+        r"burpsuite|httpdebugger|tcpview|procmon|procexp|processhacker|apimonitor|scylla)"
+        r"[\w-]*\.exe$",
+        re.I,
+    )),
+    ("executables", re.compile(r"\.exe$", re.I)),
+    ("game / addon paths", re.compile(r"[\\/](?:Interface|AddOns|WTF|Textures|zip2\.0)\b", re.I)),
+    ("config and data files", re.compile(r"\.(?:json|dat|lua|zip|ini|xml|tbl|toc)$", re.I)),
+    ("keys and sessions", re.compile(r"cardkey|expiretime|activatetime|sessions", re.I)),
+)
+
+
+def _bucket_for(text: str) -> str | None:
+    for name, pattern in SURFACE_BUCKETS:
+        if pattern.search(text):
+            return name
+    return None
+
+
+def _string_signal(text: str) -> int:
+    """How much a string says about the sample; ties broken by text order."""
+    score = 3 if _bucket_for(text) else 0
+    score += 2 if " " in text else 0
+    score += 2 if re.search(r"\d+\.\d+", text) else 0
+    return score
+
+
+def _strings(ws: Workspace) -> list[str]:
     data = _json_artifact(ws, "artifacts/strings.json") or {}
-    found: list[str] = []
+    seen: list[str] = []
     for entry in data.get("entries") or []:
         text = str(entry.get("text") or "")
-        if len(text) < 8 or SECTION_STRING.match(text) or "cannot be run in DOS mode" in text:
+        if _usable_string(text) and text not in seen:
+            seen.append(text)
+    return seen
+
+
+def _notable_strings(ws: Workspace, limit: int = 8) -> list[str]:
+    """Strings that say something about the sample, ranked by how much."""
+    ranked = sorted(_strings(ws), key=lambda text: (-_string_signal(text), text))
+    strong = [text for text in ranked if _string_signal(text) > 0]
+    return (strong or ranked)[:limit]
+
+
+def _application_surface(ws: Workspace, per_bucket: int = 4) -> list[tuple[str, list[str], int]]:
+    """Group usable strings into the capability buckets they name.
+
+    The bucket names are a reading of the strings, not verified behaviour, so the
+    caller renders them as string evidence.
+    """
+    grouped: dict[str, list[str]] = {name: [] for name, _ in SURFACE_BUCKETS}
+    for text in _strings(ws):
+        bucket = _bucket_for(text)
+        if bucket:
+            grouped[bucket].append(text)
+    rows: list[tuple[str, list[str], int]] = []
+    for name, _ in SURFACE_BUCKETS:
+        items = grouped[name]
+        if not items:
             continue
-        if not LETTER_RUN.search(text):
-            continue
-        if not any(sep in text for sep in "._\\/:"):
-            continue
-        if sum(1 for char in text if not char.isalnum() and char != "_") / len(text) > 0.5:
-            continue
-        if text not in found:
-            found.append(text)
-        if len(found) >= limit:
-            break
-    return found
+        # random packer tokens sort after names that read like words
+        examples = sorted(items, key=lambda text: (_wordlike(text), text))[:per_bucket]
+        rows.append((name, examples, len(items)))
+    return rows
+
+
+def _wordlike(text: str) -> int:
+    return 0 if re.search(r"[a-z]{4,}", text) else 1
 
 
 def _summary(ws: Workspace, stages: dict, add) -> None:
@@ -258,6 +327,15 @@ def _summary(ws: Workspace, stages: dict, add) -> None:
     noted = _notable_strings(ws)
     if noted:
         add("- notable strings: " + ", ".join(f"`{text}`" for text in noted))
+    surface = _application_surface(ws)
+    if surface:
+        add(
+            "- application surface (strings from `artifacts/strings.json`; the bucket names "
+            "are a reading of them, not verified behaviour):"
+        )
+        for name, examples, total in surface:
+            more = f" (+{total - len(examples)} more)" if total > len(examples) else ""
+            add(f"  - {name}: " + ", ".join(f"`{text}`" for text in examples) + more)
     draft = ws.root / "artifacts" / "yara" / "draft.yara"
     validation = _json_artifact(ws, "artifacts/yara/validation.json")
     if draft.is_file() or validation:

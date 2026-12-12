@@ -50,6 +50,36 @@ def test_report_cites_evidence_and_marks_untried_stages(tmp_path):
     assert stage["verification"]["result"] == "pass"
 
 
+def test_report_lists_the_application_surface(tmp_path):
+    ws = _ws(tmp_path, pe_gnu_marker())
+    strings = {
+        "entries": [
+            {"text": ".text"},
+            {"text": "AutoHelp Client/1.0"},
+            {"text": "Content-Type: application/json"},
+            {"text": "/version"},
+            {"text": "\\Interface\\AddOns"},
+            {"text": "WoW.exe"},
+            {"text": "CardKey"},
+        ]
+    }
+    _record(ws, "strings", "artifacts/strings.json", "pass", payload=json.dumps(strings))
+
+    report.build(ws)
+
+    text = ws.artifact_path(report.REPORT_REL).read_text(encoding="utf-8")
+    summary = text.split("## 0. Analysis summary")[1].split("## 1. Protection diagnosis")[0]
+    assert "- application surface (strings from `artifacts/strings.json`" in summary
+    assert "`Content-Type: application/json`" in summary
+    assert "`/version`" in summary
+    assert "`\\Interface\\AddOns`" in summary
+    assert "`WoW.exe`" in summary
+    assert "`CardKey`" in summary
+    assert "`.text`" not in summary
+    # the packer/format noise must not crowd out the app strings
+    assert "`AutoHelp Client/1.0`" in summary
+
+
 def test_report_fails_when_an_artifact_changes(tmp_path):
     ws = _ws(tmp_path, pe_gnu_marker())
     _record(ws, "strings", "artifacts/note.json", "pass")
