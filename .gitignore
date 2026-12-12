@@ -18,4 +18,5 @@ tests/fixtures/fake_pe_*.exe
 3rdparty/
 tools/ghidra/
 tools/jdk/
+tools/ghidra-scripts/
 *.log

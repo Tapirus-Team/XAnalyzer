@@ -308,6 +308,7 @@ class GhidraSession:
         timeout: int = DEFAULT_TIMEOUT,
         log_path: str | Path | None = None,
         java: Path | None = None,
+        script_dir: str | Path | None = None,
     ) -> None:
         self.binary = Path(binary)
         self.project_dir = Path(project_dir)
@@ -319,6 +320,7 @@ class GhidraSession:
         self.timeout = timeout
         self.log_path = Path(log_path) if log_path else None
         self.java = Path(java) if java else None
+        self.script_dir = Path(script_dir) if script_dir else None
         self.token: str = "ghidra"
         self.info: dict | None = None
         self.argv: list[str] = []
@@ -332,7 +334,8 @@ class GhidraSession:
         if self.java is None or not self.script.is_file():
             return self.script
         major = java_major(self.java) or 0
-        target_dir = self.out_dir / f"script-jdk{major}"
+        base = self.script_dir or self.out_dir
+        target_dir = base / (f"jdk{major}" if self.script_dir else f"script-jdk{major}")
         target = target_dir / self.script.name
         source = self.script.read_bytes()
         target_dir.mkdir(parents=True, exist_ok=True)

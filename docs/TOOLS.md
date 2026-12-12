@@ -39,7 +39,7 @@ required：`fast-decomp`、`xa-emu`、`yara-x`、Python 依赖（`lief`、`capst
 - 安装发现：`XA_GHIDRA` → `GHIDRA_HOME` → `GHIDRA_INSTALL_DIR` → `config/xanalyzer.toml` 的 `ghidra=` → 本包 `tools/ghidra/`。环境变量命中时直接用系统安装，不下载。
 - 无安装时，首次 PE32 反编译自动下载固定 release（`ghidra_12.1.2_PUBLIC_20260605.zip`，sha256 固定）到 `tools/ghidra/`，校验 sha256 后解包并去掉顶层目录；`tools/ghidra/` 已被 `.gitignore` 忽略，不会进提交。
 - 依赖 JDK 21+（`application.java.min=21`）：优先用 `JAVA_HOME/bin/java` 或 PATH 中的 `java`（主版本 ≥21）；都没有时首次 PE32 反编译自动下载 Temurin 21 到 `tools/jdk/`，并通过 `JAVA_HOME` 注入 headless 进程。下载失败（离线）或非 Windows 时才报 `native.ghidra_java`（NOT_RUN）。`xa doctor` 的 `ghidra` 条目给出 `version`、`path` 与来源；缺 JDK 时 detail 提示首次运行会下载。
-- 脚本编译缓存按 JDK 大版本分目录（`artifacts/decompile/ghidra/script-jdk<major>/`）：Ghidra 的 class 缓存按源目录哈希，不分 JDK，跨 JDK 复用会触发 `UnsupportedClassVersionError`。
+- 脚本编译缓存按 JDK 大版本分目录：包级 `tools/ghidra-scripts/jdk<major>/`（已 gitignore），每个 JDK 只编译一次且跨 workspace 复用。Ghidra 的 class 缓存按源目录哈希、不分 JDK，跨 JDK 复用会触发 `UnsupportedClassVersionError`；源文件内容未变时不重写，保留 mtime 以命中缓存。
 - 并行：`xa fd open --jobs N` 设 `ParallelDecompiler` 共享池上限；`info.workers` 是实际参与的函数级线程数，`info.elapsed_ms` 只统计反编译阶段（不含导入与分析）。
 - 限制：只答 `info/functions/decompile`；`disasm/xrefs/strings/annotate` 等返回 `ghidra.op`。
 

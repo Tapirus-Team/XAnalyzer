@@ -251,6 +251,7 @@ def _open_ghidra(
         threads=jobs,
         log_path=ws.log_path("ghidra-decompile"),
         java=java,
+        script_dir=toolchain.settings.repo / "tools" / "ghidra-scripts",
     )
     info = session.run()
     info.update(

@@ -402,6 +402,29 @@ def test_session_compiles_script_per_jdk(tmp_path, monkeypatch):
     )
 
 
+def test_session_uses_shared_script_dir(tmp_path, monkeypatch):
+    monkeypatch.setattr(ghidra, "java_major", lambda _exe: 25)
+    calls = _fake_run(monkeypatch)
+    java = _java_exe(tmp_path / "jdk")
+    cache = tmp_path / "tools" / "ghidra-scripts"
+    session = _session(tmp_path, java=java, script_dir=cache)
+    session.run()
+
+    argv = calls[0]
+    assert Path(argv[argv.index("-scriptPath") + 1]) == cache / "jdk25"
+
+
+def test_script_copy_keeps_mtime_when_unchanged(tmp_path, monkeypatch):
+    monkeypatch.setattr(ghidra, "java_major", lambda _exe: 21)
+    java = _java_exe(tmp_path / "jdk")
+    session = _session(tmp_path, java=java, script_dir=tmp_path / "tools" / "ghidra-scripts")
+    first = session._script_path()
+    before = first.stat().st_mtime_ns
+    second = session._script_path()
+    assert second == first
+    assert second.stat().st_mtime_ns == before  # unchanged source keeps Ghidra's cache
+
+
 def test_log_writes_stderr(capsys):
     ghidra._log("ghidra: downloading")
     out, err = capsys.readouterr()
