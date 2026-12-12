@@ -208,15 +208,20 @@ def _parse_pe(path: Path, result: dict) -> None:
     result["overlay_size"] = max(0, result["size"] - max_raw_end)
 
     libraries = []
+    imported = []
     imports_count = 0
     try:
         for entry in binary.imports:
             functions = len(entry.entries)
             imports_count += functions
             libraries.append({"name": entry.name, "count": functions})
+            for symbol in entry.entries:
+                imported.append(
+                    {"module": entry.name, "name": symbol.name or f"#{symbol.ordinal}"}
+                )
     except Exception as exc:  # noqa: BLE001 - broken import table is data
         result["parse_error"] = f"imports: {type(exc).__name__}: {exc}"
-    result["imports"] = {"count": imports_count, "libraries": libraries}
+    result["imports"] = {"count": imports_count, "libraries": libraries, "entries": imported}
     try:
         result["export_count"] = len(binary.exported_functions)
     except Exception:  # noqa: BLE001

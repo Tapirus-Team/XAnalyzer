@@ -269,6 +269,23 @@ def _notable_strings(ws: Workspace, limit: int = 8) -> list[str]:
     return (strong or ranked)[:limit]
 
 
+def _import_surface(ws: Workspace, per_module: int = 4) -> list[tuple[str, list[str], int]]:
+    """Group the PE import table by module: what the binary is actually linked to.
+
+    Every module is listed: cutting the tail by count would hide small modules such as
+    WINHTTP.dll or CRYPT32.dll, which say more about the sample than a big GDI count.
+    """
+    facts = _json_artifact(ws, "artifacts/triage.json") or {}
+    grouped: dict[str, list[str]] = {}
+    for entry in (facts.get("imports") or {}).get("entries") or []:
+        module = str(entry.get("module") or "")
+        name = str(entry.get("name") or "")
+        if module and name:
+            grouped.setdefault(module, []).append(name)
+    rows = sorted(grouped.items(), key=lambda item: (-len(item[1]), item[0]))
+    return [(module, sorted(names)[:per_module], len(names)) for module, names in rows]
+
+
 def _application_surface(ws: Workspace, per_bucket: int = 4) -> list[tuple[str, list[str], int]]:
     """Group usable strings into the capability buckets they name.
 
@@ -352,11 +369,18 @@ def _summary(ws: Workspace, stages: dict, add) -> None:
     noted = _notable_strings(ws)
     if noted:
         add("- notable strings: " + ", ".join(f"`{text}`" for text in noted))
+    imports_surface = _import_surface(ws)
+    if imports_surface:
+        add("- imports by module (`artifacts/triage.json`: the PE import table)")
+        for module, examples, total in imports_surface:
+            more = f" (+{total - len(examples)} more)" if total > len(examples) else ""
+            add(f"  - {module} ({total}): " + ", ".join(f"`{name}`" for name in examples) + more)
     surface = _application_surface(ws)
     if surface:
         add(
-            "- application surface (strings from `artifacts/strings.json`; the bucket names "
-            "are a reading of them, not verified behaviour):"
+            "- string surface (supplement to the import table: strings from "
+            "`artifacts/strings.json`, the bucket names are a reading of them, not "
+            "verified behaviour)"
         )
         for name, examples, total in surface:
             more = f" (+{total - len(examples)} more)" if total > len(examples) else ""

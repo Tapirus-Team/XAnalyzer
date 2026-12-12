@@ -74,7 +74,7 @@ def test_report_lists_the_application_surface(tmp_path):
 
     text = ws.artifact_path(report.REPORT_REL).read_text(encoding="utf-8")
     summary = text.split("## 0. Analysis summary")[1].split("## 1. Protection diagnosis")[0]
-    assert "- application surface (strings from `artifacts/strings.json`" in summary
+    assert "- string surface (supplement to the import table" in summary
     assert "`Content-Type: application/json`" in summary
     assert "`/version`" in summary
     assert "`/WoHaha`" in summary
@@ -193,7 +193,15 @@ def test_report_opens_with_sample_findings(tmp_path):
         "arch": "x86-64",
         "entry": "0x0000000140001050",
         "entry_in_exec": True,
-        "imports": {"count": 0},
+        "imports": {
+            "count": 3,
+            "libraries": [{"name": "WINHTTP.dll", "count": 3}],
+            "entries": [
+                {"module": "WINHTTP.dll", "name": "WinHttpOpen"},
+                {"module": "WINHTTP.dll", "name": "WinHttpSendRequest"},
+                {"module": "KERNEL32.dll", "name": "OpenProcess"},
+            ],
+        },
         "sections": [{"name": ".text"}],
         "recommended_route": "native-x64",
         "candidates": [{"name": "iat-obfuscation", "confidence": "medium", "evidence": ["no imports"]}],
@@ -243,6 +251,9 @@ def test_report_opens_with_sample_findings(tmp_path):
     assert "exported_mul" in summary
     assert "no imports" in summary
     assert "- decompiled order: PE entry `0x0000000140001050` first" in summary
+    assert "- imports by module (`artifacts/triage.json`" in summary
+    assert "- WINHTTP.dll (2): `WinHttpOpen`, `WinHttpSendRequest`" in summary
+    assert "- KERNEL32.dll (1): `OpenProcess`" in summary
     notable = next(line for line in summary.splitlines() if line.startswith("- notable strings:"))
     assert "exported_mul" in notable
     assert "`.text`" not in notable
