@@ -66,6 +66,21 @@ def test_rerun_keeps_a_verified_dump_active(tmp_path, monkeypatch):
     assert Workspace.open(ws.root).manifest["active_sample"] == "active/dump.exe"
 
 
+def test_auto_rerun_rebuilds_the_stale_report(tmp_path):
+    first = pipeline.run(pe_gnu_marker(), profile="native", ws_root=tmp_path)
+    ws = Workspace.open(first["ws"])
+    before = sum(1 for stage in ws.manifest["stages"] if stage["id"] == report.STAGE_REPORT)
+
+    # the second run only re-records triage; the report must not stay frozen
+    result = pipeline.run(pe_gnu_marker(), profile="auto", ws_root=tmp_path)
+
+    assert "report" in result["stages_run"]
+    ws = Workspace.open(result["ws"])
+    after = sum(1 for stage in ws.manifest["stages"] if stage["id"] == report.STAGE_REPORT)
+    assert after == before + 1
+    assert ws.latest(report.STAGE_REPORT)["verification"]["result"] == "pass"
+
+
 def test_profile_applies_allows_an_unknown_packer_family():
     generic = {
         "recommended_route": "unsupported",

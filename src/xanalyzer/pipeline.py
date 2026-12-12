@@ -345,6 +345,16 @@ def _yara_target(ws: Workspace) -> Path | None:
     return yara_rules.default_target(ws)
 
 
+def _report_is_stale(ws: Workspace) -> bool:
+    """Whether the report predates the newest recorded stage."""
+    stages = ws.manifest.get("stages") or []
+    last_report = max(
+        (index for index, stage in enumerate(stages) if stage["id"] == STAGE_REPORT),
+        default=-1,
+    )
+    return last_report < len(stages) - 1
+
+
 def _finish(
     ws: Workspace,
     ctx: Context,
@@ -354,10 +364,14 @@ def _finish(
     note: str | None,
 ) -> dict:
     report_failed = False
-    if ws.latest(STAGE_REPORT) is None:
+    # A rerun that re-records any stage leaves the report on disk older than the
+    # manifest, so its evidence table has never been re-verified against the current
+    # artifacts. Rebuild whenever the report is not the newest stage.
+    if _report_is_stale(ws):
         built = report.build(ws)
         report_failed = not built["ok"]
-        stages_run.append(STAGE_REPORT)
+        if STAGE_REPORT not in stages_run:
+            stages_run.append(STAGE_REPORT)
     record = ws.latest(stopped_at) if stopped_at else None
     failed = bool(record and record["status"] == "failed")
     result = {
