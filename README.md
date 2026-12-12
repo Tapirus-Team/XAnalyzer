@@ -77,7 +77,7 @@ powershell -ExecutionPolicy Bypass -File scripts/install_skills.ps1 -Check
 powershell -ExecutionPolicy Bypass -File scripts/install_skills.ps1
 ```
 
-8 个 skill（`skills/README.md` 有对照表）：triage、unpack-vmp、unpack-themida、devirt-tvm、native-decompile、emulation、apk、yara。
+9 个 skill（`skills/README.md` 有对照表）：analyze（入口，一条命令跑全链）、triage、unpack-vmp、unpack-themida、devirt-tvm、native-decompile、emulation、apk、yara。
 
 ## 安全与授权
 

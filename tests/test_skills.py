@@ -10,6 +10,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 SKILLS = sorted((ROOT / "skills").glob("xanalyzer-*"))
 EXPECTED = {
+    "xanalyzer-analyze",
     "xanalyzer-triage",
     "xanalyzer-unpack-vmp",
     "xanalyzer-unpack-themida",

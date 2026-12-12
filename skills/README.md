@@ -1,9 +1,10 @@
 # XAnalyzer skills
 
-8 个工作流 skill，对应 `xa` CLI 与 `xa-mcp` 的 17 个工具。它们只描述**怎么用**与**什么算完成**，不复制工具实现。
+9 个工作流 skill，对应 `xa` CLI 与 `xa-mcp` 的 17 个工具。它们只描述**怎么用**与**什么算完成**，不复制工具实现。
 
 | Skill | 何时使用 | 主要命令 |
 |---|---|---|
+| `xanalyzer-analyze` | **入口**：拿到样本要端到端出结论 | `xa pipeline` → 读 `stopped_at` → `xa report` |
 | `xanalyzer-triage` | 新样本、判断格式/架构/是否加壳 | `xa init/triage/route/strings` |
 | `xanalyzer-unpack-vmp` | triage 路由为 VMP | `xa unpack --tool vmp` → `xa fd` |
 | `xanalyzer-unpack-themida` | triage 路由为 Themida/WinLicense | `xa unpack --tool themida` → `xa fd` |
