@@ -34,7 +34,9 @@ XAnalyzer is a local, read-only reverse-engineering toolflow. Always work on a w
 copy under `workspaces/`, never on the original sample, and prefer `xa_pipeline` over
 hand-driving stages.
 
-Default answer: explain how it works, then show the evidence.
+Default answer: explain how it works, then show the evidence. This is the default for
+every question, not only for deep dives; only an explicit request for a brief answer
+overrides it.
 - Describe the mechanism, not the stage: which function does the work, which call chain
   reaches it, which check or handler it implements.
 - Every claim carries its source: an evidence id from `reports/report.md`, an artifact
