@@ -26,12 +26,21 @@ required：`fast-decomp`、`xa-emu`、`yara-x`、Python 依赖（`lief`、`capst
 - 构建：`cargo build --release -p fd-cli`（`3rdparty/fast-decomp/rust-toolchain.toml` 激活 1.100.0），产物复制为 `bin/fast-decomp.exe`；探测命令 `--version`。
 - 关键参数：`project init <binary> --dir <dir>`；`serve <binary> --project <dir> [--jobs N]`，stdin/stdout 一行一个 JSON 请求，`token` 是项目变更计数。
 - 坑：
-  - 只支持 x86-64 PE/ELF；32 位 x86 与 ARM64 在 `decompile:open` 前报 `native.arch`，交接 ida/ghidra/binja。
+  - 只支持 x86-64 PE/ELF；PE32 由 Ghidra 后端处理（见 1.1），其它架构（ARM64 等）在 `decompile:open` 前报 `native.arch`，交接 ida/binja。
   - `decompile` 文本可能超过 60,000 字节，用 `max_bytes`/`offset` 翻页；`truncated` 时看 `next_offset`。
   - `likely`、`__unknown`、`goto` 是正常输出，不是错误。
   - 大程序冷启动可达 20s+；MCP 里会话按 workspace 缓存，空闲 30 分钟后关闭，脱壳成功后旧会话失效。
   - stdout 是协议，日志只收 stderr；项目目录用 `--dir` 指到 `artifacts/decompile/<binary>.fdproj`，已存在时不重复 `project init`。
 - 入口：`xa fd`（CLI 每次开关会话）、`xa_fd`（MCP 常驻会话）；`xa yara suggest` 需要 opcode 候选时会临时开会话取函数表。
+
+## 1.1 Ghidra（PE32 后端）
+
+- 使用：triage 为 PE32（`format=PE`、`arch=x86`）时 `xa fd` 自动分派；一次 `analyzeHeadless` 完成导入 + 分析 + 并行反编译，写 `artifacts/decompile/inventory.json`（带 `backend/threads/workers/elapsed_ms`）。项目缓存在 `artifacts/decompile/<binary>.ghidra/`，第二次起走 `-process -noanalysis`。
+- 安装发现：`XA_GHIDRA` → `GHIDRA_HOME` → `GHIDRA_INSTALL_DIR` → `config/xanalyzer.toml` 的 `ghidra=` → 本包 `tools/ghidra/`。环境变量命中时直接用系统安装，不下载。
+- 无安装时，首次 PE32 反编译自动下载固定 release（`ghidra_12.1.2_PUBLIC_20260605.zip`，sha256 固定）到 `tools/ghidra/`，校验 sha256 后解包并去掉顶层目录；`tools/ghidra/` 已被 `.gitignore` 忽略，不会进提交。
+- 依赖 JDK 21+（`application.java.min=21`）：`JAVA_HOME/bin/java` 或 PATH 中的 `java` 必须可用且主版本 ≥21，否则报 `native.ghidra_java`（NOT_RUN）。`xa doctor` 的 `ghidra` 条目给出 `version`、`path` 与来源（`package-local tools/ghidra` 或 `from XA_GHIDRA/GHIDRA_HOME`）。
+- 并行：`xa fd open --jobs N` 设 `ParallelDecompiler` 共享池上限；`info.workers` 是实际参与的函数级线程数，`info.elapsed_ms` 只统计反编译阶段（不含导入与分析）。
+- 限制：只答 `info/functions/decompile`；`disasm/xrefs/strings/annotate` 等返回 `ghidra.op`。
 
 ## 2. rust_ASC
 
@@ -135,6 +144,7 @@ required：`fast-decomp`、`xa-emu`、`yara-x`、Python 依赖（`lief`、`capst
 | `XA_HOME` | 仓库根目录 |
 | `XA_WORKSPACES` | workspace 根目录 |
 | `XA_FASTDECOMP` / `XA_RUST_ASC` / `XA_VMP_UNPACK` / `XA_UNTHEMIDATOR` / `XA_EMU` | 覆盖对应工具路径 |
+| `XA_GHIDRA` / `GHIDRA_HOME` / `GHIDRA_INSTALL_DIR` | Ghidra 安装目录；都未设置时首次 PE32 反编译下载到 `tools/ghidra/`（需要 JDK 21+） |
 | `XA_TVM_ROOT` / `XA_TVM_PYTHON` / `TVM_MSVC_BIN` | tvm 仓库、Python 3.13 解释器、MSVC bin |
 | `XA_TIMEOUT_SEC` / `XA_UNPACK_TIMEOUT_SEC` / `XA_DEVIRT_VERIFY_TIMEOUT_SEC` | 默认 300 / 900 / 1800 秒 |
 | `XA_ALLOW_HOST_EXEC=1` | 等价 `--allow-host-exec`，允许 `devirt:verify` 运行补丁镜像 |

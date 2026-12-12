@@ -46,7 +46,55 @@ def launcher(install: Path) -> Path:
 
 
 def _log(message: str) -> None:
-    print(message, flush=True)
+    # stdout carries JSON (`xa fd --json`) and the MCP stdio transport
+    print(message, file=sys.stderr, flush=True)
+
+
+MIN_JAVA = 21
+
+
+def java_exe() -> Path | None:
+    """JAVA_HOME/bin/java first, then PATH."""
+    home = os.environ.get("JAVA_HOME")
+    if home:
+        exe = Path(home) / "bin" / ("java.exe" if sys.platform == "win32" else "java")
+        if exe.is_file():
+            return exe
+    found = shutil.which("java")
+    return Path(found) if found else None
+
+
+def java_major() -> int | None:
+    """Major version of the JDK on JAVA_HOME/PATH; None when missing or unparsable."""
+    exe = java_exe()
+    if exe is None:
+        return None
+    try:
+        run = run_process([str(exe), "-version"], timeout=30)
+    except ToolError:
+        return None
+    match = re.search(r'version "(\d+)', (run.stdout or "") + (run.stderr or ""))
+    return int(match.group(1)) if match else None
+
+
+def require_java() -> None:
+    """Ghidra's launcher refuses to start below JDK 21 (application.java.min=21)."""
+    exe = java_exe()
+    if exe is None:
+        raise GateError(
+            "native.ghidra_java",
+            f"Ghidra needs a JDK {MIN_JAVA}+; set JAVA_HOME or install one",
+            result="not_run",
+            code="native.ghidra_java",
+        )
+    major = java_major()
+    if major is None or major < MIN_JAVA:
+        raise GateError(
+            "native.ghidra_java",
+            f"Ghidra needs a JDK {MIN_JAVA}+, {exe} reports {major or 'unknown'}",
+            result="not_run",
+            code="native.ghidra_java",
+        )
 
 
 def resolve(settings) -> Path:
@@ -94,9 +142,11 @@ def install(repo: Path, *, log: Callable[[str], None] | None = _log) -> Path:
             _extract(archive, staged)
         except zipfile.BadZipFile as exc:
             raise ToolError(f"cannot unpack {GHIDRA_ZIP}: {exc}", code="ghidra.download") from exc
-        if not launcher(staged).is_file():
+        if not launcher(staged).is_file() or not (
+            staged / "Ghidra" / "application.properties"
+        ).is_file():
             raise ToolError(
-                f"{GHIDRA_ZIP} has no support/{launcher(Path('')).name}",
+                f"{GHIDRA_ZIP} is not a complete Ghidra install",
                 code="ghidra.download",
             )
         if dest.exists():

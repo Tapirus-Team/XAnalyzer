@@ -57,6 +57,8 @@ workspaces/<stem>-<sha256[:8]>/
     devirt/listings/0x<root>.txt  devirt/listings/0x<root>.guest-state.json
     devirt/verify/<write-devirt 产物>
     decompile/<binary>.fdproj/        # fast-decomp 项目
+    decompile/<binary>.ghidra/        # Ghidra 项目（PE32 后端）
+    decompile/inventory.json  decompile/ghidra/inventory.json
     decompile/session.json  decompile/annotations.jsonl  decompile/types.h
     emu/<run-id>/result.json  trace.jsonl  memory.bin
     apk/recon.json  classes.txt  AndroidManifest.xml  extract.json

@@ -206,6 +206,7 @@ def _fake_zip(path: Path, *, roots: tuple[str, ...] = ("ghidra_12.1.2_PUBLIC",))
     with zipfile.ZipFile(path, "w") as zf:
         for root in roots:
             zf.writestr(f"{root}/support/analyzeHeadless.bat", "echo launcher")
+            zf.writestr(f"{root}/Ghidra/application.properties", "application.version=12.1.2\n")
     return path
 
 
@@ -254,7 +255,7 @@ def test_resolve_downloads_into_tools(tmp_path, monkeypatch):
     install = ghidra.resolve(settings)
     assert install == tmp_path / "tools" / "ghidra"
     assert ghidra.launcher(install).read_text(encoding="utf-8") == "echo launcher"
-    assert ghidra.version(install) == ""
+    assert ghidra.version(install) == "12.1.2"
 
 
 def test_install_rejects_wrong_hash(tmp_path, monkeypatch):
@@ -288,3 +289,41 @@ def test_extract_requires_single_root(tmp_path):
     with pytest.raises(ToolError) as exc:
         ghidra._extract(archive, tmp_path / "out")
     assert exc.value.code == "ghidra.download"
+
+
+def test_install_rejects_incomplete_tree(tmp_path, monkeypatch):
+    archive = tmp_path / "partial.zip"
+    with zipfile.ZipFile(archive, "w") as zf:
+        zf.writestr("ghidra_12.1.2_PUBLIC/support/analyzeHeadless.bat", "echo launcher")
+    monkeypatch.setattr(ghidra, "GHIDRA_SHA256", hashlib.sha256(archive.read_bytes()).hexdigest())
+    monkeypatch.setattr(ghidra, "_log", lambda _msg: None)
+    monkeypatch.setattr(ghidra, "_fetch", lambda url, dest, *, log: Path(dest).write_bytes(archive.read_bytes()))
+
+    with pytest.raises(ToolError) as exc:
+        ghidra.install(tmp_path)
+    assert exc.value.code == "ghidra.download"
+    assert "not a complete Ghidra install" in exc.value.message
+
+
+def test_require_java_gate(monkeypatch):
+    monkeypatch.setattr(ghidra, "java_exe", lambda: None)
+    with pytest.raises(GateError) as exc:
+        ghidra.require_java()
+    assert exc.value.code == "native.ghidra_java"
+    assert exc.value.result == "not_run"
+
+    monkeypatch.setattr(ghidra, "java_exe", lambda: Path("C:/jdk/bin/java.exe"))
+    monkeypatch.setattr(ghidra, "java_major", lambda: 17)
+    with pytest.raises(GateError) as exc:
+        ghidra.require_java()
+    assert "17" in exc.value.message
+
+    monkeypatch.setattr(ghidra, "java_major", lambda: 21)
+    ghidra.require_java()  # JDK 21 is the minimum
+
+
+def test_log_writes_stderr(capsys):
+    ghidra._log("ghidra: downloading")
+    out, err = capsys.readouterr()
+    assert out == ""
+    assert "downloading" in err

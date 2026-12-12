@@ -239,6 +239,7 @@ def _open_ghidra(
     started = time.monotonic()
     install = ghidra.resolve(toolchain.settings)
     exe, script = ghidra.require(install, toolchain.settings.repo)
+    ghidra.require_java()
     project_dir = ws.artifact_path(ghidra_project_rel(sample))
     session = GhidraSession(
         sample,

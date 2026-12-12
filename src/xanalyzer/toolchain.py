@@ -140,6 +140,11 @@ class Toolchain:
             tool.status = "failed"
             tool.detail = f"{launcher} is missing"
             return tool
+        major = ghidra.java_major()
+        if major is None or major < ghidra.MIN_JAVA:
+            tool.status = "failed"
+            tool.detail = f"needs JDK {ghidra.MIN_JAVA}+; found {major if major else 'none'}"
+            return tool
         tool.status = "ok"
         tool.version = ghidra.version(install) or "unknown"
         local = (self.settings.repo / ghidra.LOCAL_REL).resolve()

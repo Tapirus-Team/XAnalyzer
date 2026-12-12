@@ -44,7 +44,7 @@ uv run xa report --ws $ws
 | `artifacts/yara/validation.json` | `yara.validate`：命中目标且 baseline 0 命中 |
 | `reports/report.md` | `report.evidence`：所有被引用 artifact 存在且哈希一致 |
 
-退路：`decompile.session` 失败（`functions=0`）说明项目/二进制不匹配，先 `xa fd info` 确认；`native.arch` / `native.format` 表示不是 x86-64 PE/ELF，交给 `ida/ghidra/binary-ninja` skill，`xa strings` 与 `xa yara` 仍可用。
+退路：`decompile.session` 失败（`functions=0`）说明项目/二进制不匹配，先 `xa fd info` 确认；`native.arch` / `native.format` 表示内置反编译器不覆盖该架构/格式（PE32 已由 ghidra 后端覆盖；缺 JDK 21+ 报 `native.ghidra_java`），交给 `ida/binary-ninja` skill，`xa strings` 与 `xa yara` 仍可用。
 
 ## 2. VMP
 
@@ -67,7 +67,7 @@ uv run xa fd open --ws $ws --json
 | `artifacts/unpack/vmp/scratch/trace_*/` | 仅 `--trace`（转成 `vmp-unpack --verbose`） |
 | `artifacts/triage-dump.json` | `triage.parse`：dump 的格式/架构/路由 |
 
-退路：`--tool auto` 只会按 triage 路由分发，遇到以下情况直接拒绝，不猜：`unpack.wrong_route`（`.tvm0` 应走 `xa devirt`）、`unpack.not_needed`（路由为 `native-x64`）、`unpack.unsupported`（UPX/generic-packer/未知——此时按提示显式试 `--tool vmp`、`--tool themida`，保留能通过 `unpack.dump` 的那个）、`unpack.ambiguous`（多个高置信保护）。导入模块不在 catalog 时工具会报 `module missing from catalog <dll>`；wrapper 把样本复制到 `artifacts/unpack/vmp/input/`，按导入名把该 DLL 从样本目录或 `System32` 放到同级后重试（≤8 个，只读导出元数据，不执行）。dump 是 PE32 时 `triage:dump` 的路由为 `native-other`，不要调 `xa fd`，交接 ida/ghidra。工具失败时 stage `failed`，`error.stderr_tail` 保留末 50 行。
+退路：`--tool auto` 只会按 triage 路由分发，遇到以下情况直接拒绝，不猜：`unpack.wrong_route`（`.tvm0` 应走 `xa devirt`）、`unpack.not_needed`（路由为 `native-x64`）、`unpack.unsupported`（UPX/generic-packer/未知——此时按提示显式试 `--tool vmp`、`--tool themida`，保留能通过 `unpack.dump` 的那个）、`unpack.ambiguous`（多个高置信保护）。导入模块不在 catalog 时工具会报 `module missing from catalog <dll>`；wrapper 把样本复制到 `artifacts/unpack/vmp/input/`，按导入名把该 DLL 从样本目录或 `System32` 放到同级后重试（≤8 个，只读导出元数据，不执行）。dump 是 PE32 时 `triage:dump` 的路由为 `native-other`，`xa fd` 会自动改走 Ghidra 后端（需要 JDK 21+）；不要手工调 fast-decomp。工具失败时 stage `failed`，`error.stderr_tail` 保留末 50 行。
 
 ## 3. Themida / WinLicense
 
@@ -84,7 +84,7 @@ uv run xa status --ws $ws
 | `artifacts/unpack/themida/<stem>.vms.json` | 合法 JSON 数组（可为空），元素 `{trampoline_address,vm_enter_address,is_packed,engine_version}`；不合法时 gate detail 带 `vms.json:` 前缀并判失败 |
 | `artifacts/unpack/themida/summary.json` | 版本（stdout `Detected Themida version:`）、imports 数、VM entries 数、熵 |
 
-退路：WinLicense 缺 license 时失败是预期，不要反复重试；`--vm-depth` 默认 0，只脱壳时不要开深 VM 探索。`vms.json` 是 VM 入口清单，不是还原后的代码；不 devirtualize。dump 为 PE32 时同上交接。
+退路：WinLicense 缺 license 时失败是预期，不要反复重试；`--vm-depth` 默认 0，只脱壳时不要开深 VM 探索。`vms.json` 是 VM 入口清单，不是还原后的代码；不 devirtualize。dump 为 PE32 时同上，`xa fd` 自动走 Ghidra 后端。
 
 ## 4. TVM（`.tvm0`）
 
@@ -186,6 +186,6 @@ MCP 参数名是 `ws_path`（不是 `--ws`）。`xa_fd` 的 op 受 `fastdecomp.O
 
 - 缺样本：`XA_SAMPLE_VMP`、`XA_SAMPLE_THEMIDA`、`XA_SAMPLE_TVM`、`XA_SAMPLE_APK` 未设置；测试 `SKIPPED ... NOT_RUN (...)`。
 - 缺工具/能力：`features.*=false`、`xa doctor` 报 missing、`tool.<name>` / `feature.<x>` 门禁错误。
-- 未授权或前置未满足：`devirt.host_exec_denied`、`devirt.no_listings`、`unpack.wrong_route`、`native.arch`。
+- 未授权或前置未满足：`devirt.host_exec_denied`、`devirt.no_listings`、`unpack.wrong_route`、`native.arch`、`native.ghidra_missing`、`native.ghidra_java`。
 
 表现：stage `status=not_run`、`verification.result=not_run`、`detail` 写明原因；pipeline 把 `GateError` 转成这类记录。报告对应小节写 `NOT_RUN`。单条命令按各自 `ok` 决定退出码（`unpack`/`devirt`/`emu`/`yara` 失败或未达标都返回 1）；pipeline 只在实际执行的 required stage `failed` 或 `report.evidence` 失败时返回 1。
