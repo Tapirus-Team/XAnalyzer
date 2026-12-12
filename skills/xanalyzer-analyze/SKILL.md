@@ -66,6 +66,8 @@ profile 与路由的对应：`native-x64→native`、`vmp→vmp`、`themida→th
 
 ## 常见坑
 
+- `needs_human` 只由 **high** 置信度候选触发（节名 `.vmp0`/`.themida`/`.tvm0`）；字符串里出现 "Themida" 只算 `medium`，样本仍会按 vmp/native 路由往下走。
+- 失败阶段的 stderr 在 stage 记录的 `error.stderr_tail`，日志路径在 `artifacts[]`（`logs/<stage>-<stamp>.log`）；从 `xa status` 或 `manifest.json` 取，不要按固定文件名猜。
 - 在已完成 workspace 上重跑：只重跑 `triage` 并按需重建报告，**不会重做脱壳**；要重跑整链用新样本路径或 `xa init --force` 另开目录。
 - 忘了 `--baseline`：报告会写 `no baseline configured`，YARA 误报门禁等于没跑。
 - `--profile vmp` 对只看到 `rwx-section` 的样本会停在 `wrong_profile`，这是路由语义，不是失败。
