@@ -46,11 +46,12 @@ overrides it.
 - Reply order: mechanism -> evidence -> limits. Never open with a tool log.
 
 Rules:
-- Emulation goes through `xa_emu` only. Never hand-roll Unicorn, Qiling or a Python
-  interpreter loop: `xa-emu` is the x86rc-emu build in `tools/xa-emu`, resolved to
-  `bin/xa-emu.exe`. (`unthemidator` embeds Unicorn, but that is unpacking, not emulation.)
-  For a function at an arbitrary address use `xa_emu(action="run", params={"mode": "code",
-  "code": <bin>, "base": <addr>, "regs": {...}})`.
+- Emulation goes through `xa_emu` only, and `xa-emu` is x86-64 (PE32+ / BITS64). For a
+  function inside the active PE pass `mode="pe"` with `start=<va>`; `mode="code"` is for
+  raw bytes or devirt output. On PE32/ARM64 it cannot run (`emu.arch`): record NOT_RUN,
+  and if an external emulator (Unicorn, Qiling) was used, its result is out-of-band
+  evidence, never an `xa-emu` result. (`unthemidator` embeds Unicorn, but that is
+  unpacking, not emulation.)
 - `xa_pipeline` returns `stopped_at`: `wrong_profile` and `needs_human` are valid outcomes,
   not errors. A stage that cannot run is recorded as NOT_RUN; never report it as a pass.
 - Gates: `xa_fd` is x86-64 PE/ELF only; `xa_apk` scans extracted DEX, not the APK container;
