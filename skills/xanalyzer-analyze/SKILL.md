@@ -50,7 +50,7 @@ profile 与路由的对应：`native-x64→native`、`vmp→vmp`、`themida→th
 
 `reports/report.md` 按「先结论后流程」排：
 
-1. §0 摘要：样本哈希、格式、保护候选、反编译顺序（OEP 优先）、`imports by module`（声明依赖）、`string surface`（补充：端点/路径/工具名单）、YARA 计数。
+1. §0 摘要：样本哈希、格式、保护候选、反编译顺序（OEP 优先）、`imports by module`（声明依赖；样本没有导入表时该块不出现）、`string surface`（补充：端点/路径/工具名单；无可用字符串时不出现）、YARA 计数。
 2. §1–§7：保护诊断、脱壳、反虚拟化、反编译（≤8 个体）、模拟、APK、YARA。
 3. §8 证据表 `E-xxx`：stage、artifact 路径、sha256、门禁结果；引用任何文件都写编号。
 4. §9 限制、§10 工具流原理。
