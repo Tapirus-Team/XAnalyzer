@@ -42,7 +42,7 @@ MCP 等价：`xa_init` → `xa_triage` → `xa_route` → `xa_strings`。
 
 **1. `imports by module`（主）**：来自 `artifacts/triage.json` 的 `imports.entries`，即 PE 导入表本身。每个 DLL 一行，给出条目数和 4 个示例名，`(+N more)` 表示其余在 JSON 里。所有模块都会列出，不按条数截断——`WINHTTP.dll`、`CRYPT32.dll` 这类小模块最能说明能力。
 
-- 这里出现的名字代表**镜像真的链接/调用了**该 API（DLL 名字 + 导入表条目），是最硬的静态证据。
+- 这里出现的名字代表**镜像声明依赖**该函数（导入表条目 + loader 解析），但代码是否真的调用它仍需反编译或运行证据；没有这类证据时按 `likely` 写，不要写成“已调用”。
 - 回答“能不能读写别的进程 / 有没有网络 / 会不会写注册表”时，先看对应模块与函数：`KERNEL32.dll` 的 `OpenProcess`/`ReadProcessMemory`、`WINHTTP.dll`、`ADVAPI32.dll` 的 `Reg*Value*`。
 
 **2. `string surface`（补充）**：来自 `artifacts/strings.json`（证据 E-026）的字符串分桶，每桶最多 4 条。
@@ -66,7 +66,7 @@ MCP 等价：`xa_init` → `xa_triage` → `xa_route` → `xa_strings`。
 
 - 字符串块是**补充**：它包含样本自己的字面量（协议字段、路径、端点、工具名单），其中 `other api-like names` 收留导入表之外的 API 形名字；字符串只证明字面量存在，可能是动态解析用的名字，**不证明被链接或调用**。
 - 桶名是字符串的分类读数，不是运行验证；以 `xa report` 的实际输出为准（实现见 `src/xanalyzer/report.py` 的 `SURFACE_BUCKETS`，本表可能滞后）。
-- 写结论时逐条引用：导入表的 `模块!函数`，或字符串块里的具体串；没有运行证据的行为写 `likely` 或 NOT_RUN。
+- 写结论时逐条引用：导入表的 `模块!函数`（声明依赖，不证明调用），或字符串块里的具体串；没有运行证据的行为写 `likely` 或 NOT_RUN。
 - 全量：`uv run xa strings --ws <ws> --min-len 4 --limit 100000 --json`。
 
 ## 门禁

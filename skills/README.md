@@ -31,9 +31,9 @@ powershell -ExecutionPolicy Bypass -File scripts/install_skills.ps1 -Force   # �
 
 ## 读报告 §0 的口径
 
-`reports/report.md` §0 的 `application surface` 是 `artifacts/strings.json`（证据 E-026）的分桶读数，不是运行验证结论。
+`reports/report.md` §0 有两块能力面：`imports by module`（来自 `artifacts/triage.json` 的 PE 导入表，证明镜像声明依赖哪些 API）和 `string surface`（来自 `artifacts/strings.json`，证据 E-026，补充协议字段、路径、端点与工具名单）。两块都是静态证据：导入表不证明函数被调用，字符串不证明字面量被使用。
 
-权威桶表与阅读规则写在 `skills/xanalyzer-triage/SKILL.md` 的「读 application surface（字符串证据）」：本 README 只复制 `xanalyzer-*` 目录到 `~/.omp/agent/skills`，不会安装到 agent 能读的位置，所以表只在那个 SKILL.md 里维护一份；实际输出以 `xa report` 为准。
+权威读法与桶表写在 `skills/xanalyzer-triage/SKILL.md` 的「读 §0 的能力面（导入表为主，字符串补充）」：本 README 只复制 `xanalyzer-*` 目录到 `~/.omp/agent/skills`，不会安装到 agent 能读的位置，所以口径只在那个 SKILL.md 里维护一份；实际输出以 `xa report` 为准。
 
 ## 共同前提
 

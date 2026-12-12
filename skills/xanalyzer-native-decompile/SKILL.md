@@ -59,7 +59,7 @@ op 白名单：`info/functions/decompile/disasm/xrefs/strings/globals/classes/cl
 - 大程序冷启动可能 20s+；MCP 侧超时不低于 600s。
 - `annotate` 需要 JSONL 记录文件（`--records`）；`--param record=` 只适合单条。
 - 会话 token 是项目变更计数，`changes_since` 用它做增量读取。
-- 解释“哪个函数在干活”时先看 `reports/report.md` §0 的 `application surface`：其中出现的 API 名（`OpenProcess`、`WinHttpSendRequest`、`SetWindowsHookEx*`）来自样本字符串（`artifacts/strings.json`），不是导入表证据，也不证明被调用；桶表与口径见 `skill://xanalyzer-triage` 的「读 application surface（字符串证据）」。
+- 解释“哪个函数在干活”时先看 `reports/report.md` §0：`imports by module` 给出镜像声明依赖的 API（`KERNEL32.dll` 的 `OpenProcess`、`WINHTTP.dll` 的 `WinHttpSendRequest`），`string surface` 补充字符串里出现的名字、路径与端点。导入表只证明声明依赖、字符串只证明字面量存在，都不证明被调用；读法见 `skill://xanalyzer-triage` 的「读 §0 的能力面（导入表为主，字符串补充）」。
 
 ## 交付物
 
