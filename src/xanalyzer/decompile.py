@@ -14,7 +14,7 @@ from .stages import STAGE_FD_ANNOTATE, STAGE_FD_OPEN
 from .toolchain import Settings, Toolchain
 from .tools import fastdecomp
 from .tools.fastdecomp import FastDecompSession
-from .util import safe_name, sha256_file, write_json
+from .util import read_json, safe_name, sha256_file, write_json
 from .workspace import Workspace
 
 NATIVE_ARCH = "x86-64"
@@ -57,44 +57,114 @@ def _address_key(value: Any) -> int:
         return -1
 
 
-def inventory(session: FastDecompSession, entry: str | None = None) -> dict:
-    """Function list plus the first few decompiled bodies, entry first.
+def _decompile_one(session: FastDecompSession, item: dict) -> tuple[dict | None, str | None, list[str]]:
+    try:
+        result = session.decompile(address=item["address"])
+    except XaError as exc:
+        return None, exc.message, []
+    text = str(result.get("text") or "")
+    item["name"] = item.get("name") or str(result.get("name") or "")
+    body = {
+        **item,
+        "state": result.get("state"),
+        "truncated": bool(result.get("truncated")) or len(text) > INVENTORY_TEXT,
+        "text": text[:INVENTORY_TEXT],
+    }
+    callees = [
+        str(call["address"])
+        for call in result.get("callees") or []
+        if call.get("kind") == "call" and call.get("address")
+    ]
+    return body, None, callees
+
+
+def inventory(session: FastDecompSession, entry: str | None = None, oep: str | None = None) -> dict:
+    """Function list plus decompiled bodies, OEP then entry first, then their callees.
 
     The report cites this instead of reopening fast-decomp; bounded so a large
-    binary cannot turn one artifact into a megabyte dump.
+    binary cannot turn one artifact into a megabyte dump. Packed dumps keep the
+    packer stub as PE entry, so the unpack trace OEP is decompiled first and the
+    bodies follow the call tree instead of arbitrary addresses.
     """
     listing = session.functions(limit=INVENTORY_FUNCTIONS)
-    functions = [
+    listed = [
         {"address": item.get("address"), "name": item.get("name") or "", "size": item.get("size")}
         for item in listing.get("functions") or []
     ]
-    entry_key = _address_key(entry)
-    ordered = sorted(
-        functions,
-        key=lambda item: (_address_key(item["address"]) != entry_key, _address_key(item["address"])),
-    )
+    by_key = {_address_key(item["address"]): item for item in listed}
+    queue: list[dict] = []
+    queued: set[int] = set()
+
+    def enqueue(address: str | None) -> None:
+        key = _address_key(address)
+        if key in queued:
+            return
+        queued.add(key)
+        queue.append(by_key.get(key) or {"address": address, "name": "", "size": None})
+
+    for address in (oep, entry):
+        if address:
+            enqueue(address)
     decompiled: list[dict] = []
-    for item in ordered[:INVENTORY_DECOMPILES]:
-        try:
-            result = session.decompile(address=item["address"])
-        except XaError as exc:
-            decompiled.append({**item, "state": "error", "truncated": False, "text": "", "error": exc.message})
+    unresolved: list[dict] = []
+    index = 0
+    while index < len(queue) and len(decompiled) < INVENTORY_DECOMPILES:
+        item = queue[index]
+        index += 1
+        body, error, callees = _decompile_one(session, item)
+        if body is None:
+            unresolved.append({"address": item["address"], "error": error})
+        else:
+            decompiled.append(body)
+        for address in callees:
+            enqueue(address)
+    # Small binaries have no call chain to follow; fill from the listing so the
+    # report still shows the code instead of a single body.
+    if len(decompiled) < INVENTORY_DECOMPILES:
+        for item in listed:
+            if len(decompiled) >= INVENTORY_DECOMPILES:
+                break
+            key = _address_key(item["address"])
+            if key in queued:
+                continue
+            queued.add(key)
+            body, error, _ = _decompile_one(session, item)
+            if body is None:
+                unresolved.append({"address": item["address"], "error": error})
+            else:
+                decompiled.append(body)
+    functions = [
+        {"address": item["address"], "name": item.get("name") or "", "size": item.get("size")}
+        for item in decompiled
+    ]
+    seen = {_address_key(item["address"]) for item in functions}
+    for item in listed:
+        key = _address_key(item["address"])
+        if key in seen:
             continue
-        text = str(result.get("text") or "")
-        decompiled.append(
-            {
-                **item,
-                "state": result.get("state"),
-                "truncated": bool(result.get("truncated")) or len(text) > INVENTORY_TEXT,
-                "text": text[:INVENTORY_TEXT],
-            }
-        )
+        functions.append(item)
+        seen.add(key)
     return {
         "entry": entry,
-        "total": int(listing.get("total") or len(functions)),
+        "oep": oep,
+        "priorities": [value for value in (oep, entry) if value],
+        "total": int(listing.get("total") or len(listed)),
         "functions": functions,
         "decompiled": decompiled,
+        "unresolved": unresolved,
     }
+
+
+def unpack_oep(ws: Workspace) -> str | None:
+    """OEP recorded by the vmp-unpack trace, when the active sample is its dump."""
+    path = ws.root / "artifacts" / "unpack" / "vmp" / "summary.json"
+    if not path.is_file():
+        return None
+    try:
+        value = (read_json(path) or {}).get("oep")
+    except (OSError, ValueError, XaError):
+        return None
+    return str(value) if value else None
 
 
 def open(
@@ -146,7 +216,7 @@ def open(
                 "tool": str(exe),
             },
         )
-        inv = inventory(session, facts.get("entry"))
+        inv = inventory(session, facts.get("entry"), unpack_oep(ws))
         write_json(ws.artifact_path(INVENTORY_REL), inv)
         artifacts.append(INVENTORY_REL)
         decompiled = len(inv["decompiled"])

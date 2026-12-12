@@ -199,6 +199,7 @@ def test_report_opens_with_sample_findings(tmp_path):
     assert "2 function(s)" in summary
     assert "exported_mul" in summary
     assert "no imports" in summary
+    assert "- decompiled order: PE entry `0x0000000140001050` first" in summary
     notable = next(line for line in summary.splitlines() if line.startswith("- notable strings:"))
     assert "exported_mul" in notable
     assert "`.text`" not in notable

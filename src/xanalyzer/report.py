@@ -160,6 +160,14 @@ def _gate(record: dict | None) -> str:
 SECTION_STRING = re.compile(
     r"^(?:\.(?:text|rdata|data|pdata|xdata|idata|edata|reloc|bss|tls)|UPX\d?|Rich)$", re.I
 )
+LETTER_RUN = re.compile(r"[A-Za-z_]{3,}")
+
+
+def _same_address(left: object, right: object) -> bool:
+    try:
+        return int(str(left), 16) == int(str(right), 16)
+    except (TypeError, ValueError):
+        return False
 
 
 def _json_artifact(ws: Workspace, rel: str) -> dict | None:
@@ -180,6 +188,12 @@ def _notable_strings(ws: Workspace, limit: int = 8) -> list[str]:
     for entry in data.get("entries") or []:
         text = str(entry.get("text") or "")
         if len(text) < 8 or SECTION_STRING.match(text) or "cannot be run in DOS mode" in text:
+            continue
+        if not LETTER_RUN.search(text):
+            continue
+        if not any(sep in text for sep in "._\\/:"):
+            continue
+        if sum(1 for char in text if not char.isalnum() and char != "_") / len(text) > 0.5:
             continue
         if text not in found:
             found.append(text)
@@ -216,10 +230,25 @@ def _summary(ws: Workspace, stages: dict, add) -> None:
     inventory = _json_artifact(ws, decompile.INVENTORY_REL)
     if inventory:
         decompiled = inventory.get("decompiled") or []
+        entry = inventory.get("entry")
         add(
             f"- code: {inventory.get('total')} function(s) from fast-decomp, "
-            f"{len(decompiled)} decompiled (§4), entry `{inventory.get('entry') or '?'}` first"
+            f"{len(decompiled)} decompiled (§4)"
         )
+        if decompiled:
+            first = decompiled[0].get("address")
+            oep = inventory.get("oep")
+            if oep and _same_address(first, oep):
+                note = (
+                    f" (PE entry `{entry}` is the packer stub)"
+                    if entry and not _same_address(oep, entry)
+                    else ""
+                )
+                add(f"- decompiled order: OEP `{oep}` first{note}")
+            elif entry and _same_address(first, entry):
+                add(f"- decompiled order: PE entry `{entry}` first")
+            else:
+                add("- decompiled order: address order (no priority address starts a listed function)")
         names = [
             f"`{item.get('name') or item.get('address')}`"
             for item in (inventory.get("functions") or [])[:6]
@@ -244,6 +273,11 @@ def _summary(ws: Workspace, stages: dict, add) -> None:
         baseline = (validation or {}).get("baseline")
         note = f"{len(baseline)} baseline sample(s)" if baseline else "no baseline configured"
         add(f"- YARA: {rules} rule(s) drafted, {hits} hit the target, {note}")
+    reports_dir = ws.root / "reports"
+    if reports_dir.is_dir():
+        extra = sorted(p.name for p in reports_dir.glob("*.md") if p.name != "report.md")
+        if extra:
+            add("- additional analysis: " + ", ".join(f"`reports/{name}`" for name in extra))
     missing = [
         label
         for stage_id, label in (
@@ -467,7 +501,10 @@ def _decompile(ws: Workspace, stages: dict, add) -> None:
                 add(f"| `{item.get('address')}` | {item.get('name') or '—'} | {item.get('size') or '—'} |")
             if len(functions) > 40:
                 add("")
-                add(f"{len(functions) - 40} more function(s) are listed in the inventory artifact.")
+                add(
+                    f"Showing 40 of {len(functions)} listed functions "
+                    f"({inventory.get('total')} in the binary); the rest are in the inventory artifact."
+                )
         budget = 24000
         for item in inventory.get("decompiled") or []:
             text = str(item.get("text") or "")
@@ -489,6 +526,11 @@ def _decompile(ws: Workspace, stages: dict, add) -> None:
         if not inventory.get("decompiled"):
             add("")
             add("No function body was decompiled into the inventory.")
+        unresolved = inventory.get("unresolved") or []
+        if unresolved:
+            add("")
+            sample = ", ".join(f"`{item.get('address')}`" for item in unresolved[:5])
+            add(f"- call targets that are not code (unresolved): {len(unresolved)} — {sample}")
     else:
         add("- inventory: NOT_RUN (no inventory artifact; rerun `xa fd open`)")
     add("")
