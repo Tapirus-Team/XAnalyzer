@@ -62,7 +62,7 @@ profile 与路由的对应：`native-x64→native`、`vmp→vmp`、`themida→th
 - `pipeline` 的 `ok=true` 只代表没阶段失败；结论仍要看各 stage 的 `verification.result`。
 - `NOT_RUN` 表示门禁拒绝或未尝试（缺工具、缺样本、未授权），不得转写成 PASS。
 - 报告里没有对应 `verification.result=pass` 的行为，只能写 `likely` 或 NOT_RUN。
-- 重新生成报告用 `xa report --ws <ws>`；它只在报告落后于最新 stage 时重建，并重算全部证据哈希。
+- `xa report --ws <ws>` 每次都**无条件重建**并重算全部证据哈希（失败则 `problems` 非空、退出码 1）；只有 pipeline 会在报告落后于最新 stage 时自动补建（`pipeline._finish` 里的 stale 判断）。
 
 ## 常见坑
 
