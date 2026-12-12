@@ -277,7 +277,12 @@ def _summary(ws: Workspace, stages: dict, add) -> None:
     if reports_dir.is_dir():
         extra = sorted(p.name for p in reports_dir.glob("*.md") if p.name != "report.md")
         if extra:
-            add("- additional analysis: " + ", ".join(f"`reports/{name}`" for name in extra))
+            # These files are written by hand, not recorded by a stage, so the
+            # evidence table cannot anchor them; say that instead of implying it.
+            add(
+                "- additional analysis (hand-written, not a stage artifact and not an E-xxx anchor): "
+                + ", ".join(f"`reports/{name}`" for name in extra)
+            )
     missing = [
         label
         for stage_id, label in (
