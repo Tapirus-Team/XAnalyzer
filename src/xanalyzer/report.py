@@ -497,21 +497,15 @@ def _decompile(ws: Workspace, stages: dict, add) -> None:
         add(f"  - {annotate.get('summary')}")
     inventory = _json_artifact(ws, decompile.INVENTORY_REL)
     if inventory:
-        functions = inventory.get("functions") or []
-        if functions:
+        bodies = inventory.get("decompiled") or []
+        if bodies:
             add("")
             add("| address | name | size |")
             add("| --- | --- | --- |")
-            for item in functions[:40]:
+            for item in bodies:
                 add(f"| `{item.get('address')}` | {item.get('name') or '—'} | {item.get('size') or '—'} |")
-            if len(functions) > 40:
-                add("")
-                add(
-                    f"Showing 40 of {len(functions)} listed functions "
-                    f"({inventory.get('total')} in the binary); the rest are in the inventory artifact."
-                )
         budget = 24000
-        for item in inventory.get("decompiled") or []:
+        for item in bodies:
             text = str(item.get("text") or "")
             if not text or budget <= 0:
                 continue
@@ -528,7 +522,7 @@ def _decompile(ws: Workspace, stages: dict, add) -> None:
             add("```c")
             add(shown.rstrip())
             add("```")
-        if not inventory.get("decompiled"):
+        if not bodies:
             add("")
             add("No function body was decompiled into the inventory.")
         unresolved = inventory.get("unresolved") or []
