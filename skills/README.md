@@ -31,25 +31,9 @@ powershell -ExecutionPolicy Bypass -File scripts/install_skills.ps1 -Force   # �
 
 ## 读报告 §0 的口径
 
-`reports/report.md` §0 的 `application surface` 是 `artifacts/strings.json`（证据 E-026）的分桶读数，不是运行验证结论：
+`reports/report.md` §0 的 `application surface` 是 `artifacts/strings.json`（证据 E-026）的分桶读数，不是运行验证结论。
 
-| 桶 | 命中形态 | 说明 |
-|---|---|---|
-| http client | `https://`、`Content-Type`、`User-Agent`、`WinHttp*` | 网络客户端与协议 |
-| process memory | `OpenProcess`、`ReadProcessMemory`、`VirtualAllocEx`、`Nt*VirtualMemory`、`CreateToolhelp32Snapshot` | 跨进程读写/枚举 |
-| input hooks and windows | `SetWindowsHookEx*`、`GetAsyncKeyState`、`EnumWindows` | 全局输入与窗口枚举 |
-| certificates and hashing | `Crypt*`、`Cert*`、`PFXImportCertStore` | 证书/哈希 |
-| registry writes | `Reg*Value*`、`RegCreateKeyEx*` | 注册表读写 |
-| child processes | `ShellExecute*`、`CreateProcess*`、`WinExec` | 拉起外部程序 |
-| endpoints | `^/[A-Za-z]…` 且含小写元音段 | 服务端路径，如 `/version`、`/WoHaha` |
-| registry paths | `HKEY…`、`Software\…` | 配置位置 |
-| analysis tool names | `x64dbg.exe`、`ida.exe`、`wireshark.exe` 等 | 反调试/反抓包名单 |
-| executables | `*.exe` | 目标/伴随程序 |
-| game / addon paths | `\Interface\AddOns`、`\WTF\Account` 等 | 目标目录布局 |
-| config and data files | `*.json`、`*.dat`、`*.lua`、`*.zip` | 配置与资源 |
-| keys and sessions | `CardKey`、`expiretime`、`sessions` | 授权/会话字段 |
-
-每桶最多列 4 条，`(+N more)` 的其余在 `artifacts/strings.json`。写结论时逐条引用命中的字符串或 API 名，并标明这是静态字符串证据（likely），不是运行验证；没有 `verification.result=pass` 支持的行为不要写成已验证。
+权威桶表与阅读规则写在 `skills/xanalyzer-triage/SKILL.md` 的「读 application surface（字符串证据）」：本 README 只复制 `xanalyzer-*` 目录到 `~/.omp/agent/skills`，不会安装到 agent 能读的位置，所以表只在那个 SKILL.md 里维护一份；实际输出以 `xa report` 为准。
 
 ## 共同前提
 

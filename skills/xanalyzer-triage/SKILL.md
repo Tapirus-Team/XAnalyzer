@@ -38,12 +38,27 @@ MCP 等价：`xa_init` → `xa_triage` → `xa_route` → `xa_strings`。
 
 ## 读 application surface（字符串证据）
 
-`artifacts/strings.json`（证据 E-026）会被 `xa report` 在 §0 渲染成 `application surface` 分桶：http client / process memory / input hooks and windows / certificates and hashing / registry writes / child processes / endpoints / registry paths / analysis tool names / executables / game / addon paths / config and data files / keys and sessions。每桶只列 4 条，`(+N more)` 的其余在 JSON 里。
+`xa report` 会在 `reports/report.md` §0 把 `artifacts/strings.json`（证据 E-026）渲染成 `application surface` 分桶。每桶最多列 4 条，`(+N more)` 的其余在 JSON 里。
 
-- 桶的匹配形态与完整表见 `skills/README.md` 的「读报告 §0 的口径」。
-- 回答“这程序是干什么的”时，逐条引用命中的字符串或 API 名（如 `OpenProcess`、`WinHttpSendRequest`、`\Interface\AddOns`）；桶名只是分类读数，不是结论。
-- 字符串只证明代码里存在这个字面量，不证明它被调用；没有运行证据的行为写 `likely` 或 NOT_RUN。
-- 要全量：`uv run xa strings --ws <ws> --min-len 4 --limit 100000 --json`。
+| 桶 | 命中形态 | 说明 |
+|---|---|---|
+| http client | `https://`、`Content-Type`、`User-Agent`、`WinHttp*` | 网络客户端与协议 |
+| process memory | `OpenProcess`、`ReadProcessMemory`、`VirtualAllocEx`、`Nt*VirtualMemory`、`CreateToolhelp32Snapshot` | 跨进程读写/枚举 |
+| input hooks and windows | `SetWindowsHookEx*`、`GetAsyncKeyState`、`EnumWindows` | 全局输入与窗口枚举 |
+| certificates and hashing | `Crypt*`、`Cert*`、`PFXImportCertStore` | 证书/哈希 |
+| registry writes | `Reg*Value*`、`RegCreateKeyEx*` | 注册表读写 |
+| child processes | `ShellExecute*`、`CreateProcess*`、`WinExec` | 拉起外部程序 |
+| endpoints | `^/[A-Za-z]…` 且含小写元音段 | 服务端路径，如 `/version`、`/WoHaha` |
+| registry paths | `HKEY…`、`Software\…` | 配置位置 |
+| analysis tool names | `x64dbg.exe`、`ida.exe`、`wireshark.exe` 等 | 反调试/反抓包名单 |
+| executables | `*.exe` | 目标/伴随程序 |
+| game / addon paths | `\Interface\AddOns`、`\WTF\Account` 等 | 目标目录布局 |
+| config and data files | `*.json`、`*.dat`、`*.lua`、`*.zip` | 配置与资源 |
+| keys and sessions | `CardKey`、`expiretime`、`sessions` | 授权/会话字段 |
+
+- 桶名是字符串的分类读数，不是运行验证；以 `xa report` 的实际输出为准（实现见 `src/xanalyzer/report.py` 的 `SURFACE_BUCKETS`，本表可能滞后）。
+- 回答“这程序是干什么的”时逐条引用命中的字符串或 API 名（`OpenProcess`、`WinHttpSendRequest`、`\Interface\AddOns`）。这些 API 名来自样本字符串，不是导入表证据；字符串只证明字面量存在，不证明它被调用，没有运行证据的行为写 `likely` 或 NOT_RUN。
+- 全量：`uv run xa strings --ws <ws> --min-len 4 --limit 100000 --json`。
 
 ## 门禁
 
