@@ -36,6 +36,15 @@ MCP 等价：`xa_init` → `xa_triage` → `xa_route` → `xa_strings`。
 
 读 `artifacts/triage.json` 的 `format` / `arch` / `bits` / `sections` / `entry` / `entry_in_exec` / `imports.count` / `entropy` / `candidates[]` / `recommended_route` / `route_note`。
 
+## 读 application surface（字符串证据）
+
+`artifacts/strings.json`（证据 E-026）会被 `xa report` 在 §0 渲染成 `application surface` 分桶：http client / process memory / input hooks and windows / certificates and hashing / registry writes / child processes / endpoints / registry paths / analysis tool names / executables / game / addon paths / config and data files / keys and sessions。每桶只列 4 条，`(+N more)` 的其余在 JSON 里。
+
+- 桶的匹配形态与完整表见 `skills/README.md` 的「读报告 §0 的口径」。
+- 回答“这程序是干什么的”时，逐条引用命中的字符串或 API 名（如 `OpenProcess`、`WinHttpSendRequest`、`\Interface\AddOns`）；桶名只是分类读数，不是结论。
+- 字符串只证明代码里存在这个字面量，不证明它被调用；没有运行证据的行为写 `likely` 或 NOT_RUN。
+- 要全量：`uv run xa strings --ws <ws> --min-len 4 --limit 100000 --json`。
+
 ## 门禁
 
 - `triage` stage 的 `verification.result == "pass"`（`triage.parse`）才算侦察完成。

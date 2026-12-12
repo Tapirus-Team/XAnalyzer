@@ -67,6 +67,9 @@ foreach ($skill in $Skills) {
         Write-Error "$dest already exists; rerun with -Force to overwrite"
         exit 1
     }
+    # Copy-Item -Recurse into an existing directory nests the skill inside itself,
+    # so -Force has to clear the destination first.
+    if (Test-Path $dest) { Remove-Item -Recurse -Force $dest }
     Copy-Item -Recurse -Force $skill.FullName $dest
     Write-Output "installed $($skill.Name) -> $dest"
 }
