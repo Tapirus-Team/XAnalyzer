@@ -70,5 +70,7 @@ if (Test-Path $McpJson) {
     Copy-Item $McpJson $backup
     Write-Output "backup : $backup"
 }
-Set-Content -Path $McpJson -Value $merged -Encoding UTF8
+# Set-Content -Encoding UTF8 writes a BOM on Windows PowerShell 5.1, which breaks
+# utf-8 JSON readers; write plain UTF-8 instead.
+[System.IO.File]::WriteAllText($McpJson, $merged, (New-Object System.Text.UTF8Encoding($false)))
 Write-Output "written: $McpJson"
