@@ -30,6 +30,7 @@ class Settings:
     vmp_unpack: Path | None
     unthemidator: Path | None
     xa_emu: Path | None
+    ghidra: Path | None
     tvm_root: Path | None
     tvm_python: Path | None
     tvm_msvc_bin: Path | None
@@ -80,6 +81,13 @@ class Settings:
             repo / "bin" / "xa-emu.exe",
             repo / "tools" / "xa-emu" / "target" / "release" / "xa-emu.exe",
         )
+        ghidra = _pick(
+            os.environ.get("XA_GHIDRA"),
+            toml.get("ghidra"),
+            "E:/tools/Disasm/ghidra",
+            "C:/tools/ghidra",
+            "C:/ghidra",
+        )
         tvm_root = _pick(
             os.environ.get("XA_TVM_ROOT"),
             toml.get("tvm_root"),
@@ -100,6 +108,7 @@ class Settings:
             vmp_unpack=vmp_unpack,
             unthemidator=unthemidator,
             xa_emu=xa_emu,
+            ghidra=ghidra,
             tvm_root=tvm_root if tvm_root and tvm_root.is_dir() else None,
             tvm_python=tvm_python,
             tvm_msvc_bin=tvm_msvc_bin,

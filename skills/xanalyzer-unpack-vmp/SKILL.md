@@ -53,7 +53,7 @@ uv run xa fd decompile --ws <ws> --param function=<OEP> --json
 
 - dump 必须能重新解析（PE 头、节表、入口 VA 合法）才算 PASS；解析失败即 FAIL，不重试换工具。
 - 分析起点用 `summary.oep`（来自 trace），不要拿 dump 的 PE 入口当程序入口；没有 `--trace` 时 OEP 为 null，结论里注明“入口仍是壳 stub”。
-- dump 是 PE32 时**不要**调 fast-decomp，交接 ida/ghidra；`decompile:open` 必须保持 NOT_RUN。
+- dump 是 PE32 时交给 `xa fd`（自动分派 Ghidra）；不要手工调 fast-decomp。
 - `--tool auto` 严格跟随 triage 路由；路由不是 vmp 会得到 `unpack.wrong_route`。
 - 原始 `sample/` 不被修改；重跑会生成新的活动样本名。
 

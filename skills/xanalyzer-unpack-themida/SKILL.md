@@ -39,7 +39,7 @@ MCP 等价：`xa_unpack`（`tool="themida"`）→ `xa_status` → `xa_fd`。
 
 - dump 可重新解析、入口落在可执行节，且 `vms.json` 是合法 JSON 数组（每项含地址/来源节）才算 PASS。
 - `verification.gate == "unpack.dump"`；失败即 FAIL，不换工具重试。
-- PE32 dump 不调 fast-decomp，交接 ida/ghidra；`decompile:open` 保持 NOT_RUN。
+- PE32 dump 交给 `xa fd`，由它自动分派 Ghidra；不要手工调 fast-decomp；导入/反编译失败记 `NOT_RUN`。
 - VM 入口只作为“待还原位置”写进报告，不得写成“已还原”。
 
 ## 常见坑

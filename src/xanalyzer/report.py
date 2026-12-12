@@ -343,8 +343,8 @@ def _summary(ws: Workspace, stages: dict, add) -> None:
         decompiled = inventory.get("decompiled") or []
         entry = inventory.get("entry")
         add(
-            f"- code: {inventory.get('total')} function(s) from fast-decomp, "
-            f"{len(decompiled)} decompiled (§4)"
+            f"- code: {inventory.get('total')} function(s) from "
+            f"{inventory.get('backend') or 'fast-decomp'}, {len(decompiled)} decompiled (§4)"
         )
         if decompiled:
             first = decompiled[0].get("address")
@@ -606,11 +606,11 @@ def _decompile(ws: Workspace, stages: dict, add) -> None:
     if opened is None:
         add("NOT_RUN (no fast-decomp session)")
     else:
-        session = ws.root / "artifacts" / "decompile" / "session.json"
         functions = (opened.get("data") or {}).get("functions")
         add(f"- session: {opened['status']} ({_gate(opened)}), {functions} functions")
-        if session.is_file():
-            add(f"- project: `{(opened.get('data') or {}).get('project')}`")
+        project = (opened.get("data") or {}).get("project")
+        if project:
+            add(f"- project: `{project}`")
     summary = ws.root / "artifacts" / "unpack" / "vmp" / "summary.json"
     if summary.is_file():
         oep = (read_json(summary) or {}).get("oep")

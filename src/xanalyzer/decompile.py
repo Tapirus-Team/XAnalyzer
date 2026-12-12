@@ -12,8 +12,9 @@ from . import triage
 from .errors import GateError, XaError
 from .stages import STAGE_FD_ANNOTATE, STAGE_FD_OPEN
 from .toolchain import Settings, Toolchain
-from .tools import fastdecomp
+from .tools import fastdecomp, ghidra
 from .tools.fastdecomp import FastDecompSession
+from .tools.ghidra import GhidraSession
 from .util import read_json, safe_name, sha256_file, write_json
 from .workspace import Workspace
 
@@ -40,8 +41,22 @@ def require_native(facts: dict) -> None:
         )
 
 
+def backend_for(facts: dict) -> str:
+    """Pick the decompiler for these facts: fast-decomp, ghidra, or a gate."""
+    if facts.get("format") in SUPPORTED_FORMATS and facts.get("arch") == NATIVE_ARCH:
+        return "fast-decomp"
+    if facts.get("format") == triage.FORMAT_PE and facts.get("bits") == 32:
+        return "ghidra"
+    require_native(facts)
+    return "fast-decomp"  # unreachable: require_native raises first
+
+
 def project_rel(sample: Path) -> str:
     return f"artifacts/decompile/{safe_name(sample.stem)}.fdproj"
+
+
+def ghidra_project_rel(sample: Path) -> str:
+    return f"artifacts/decompile/{safe_name(sample.stem)}.ghidra"
 
 
 INVENTORY_REL = "artifacts/decompile/inventory.json"
@@ -190,13 +205,111 @@ def open(
     toolchain: Toolchain | None = None,
     request_timeout: int = fastdecomp.DEFAULT_REQUEST_TIMEOUT,
     record_stage: bool = True,
-) -> tuple[FastDecompSession, dict]:
-    """Start a resident session for the active sample and record ``decompile:open``."""
-    started = time.monotonic()
+) -> tuple[FastDecompSession | GhidraSession, dict]:
+    """Open the decompiler for the active sample and record ``decompile:open``.
+
+    x86-64 PE/ELF goes to fast-decomp; PE32 goes to Ghidra's parallel
+    postScript. The two sessions answer the same read ops.
+    """
     toolchain = toolchain or Toolchain(Settings.load())
-    exe = toolchain.path("fast-decomp")
     sample = ws.active_sample_path()
     facts = triage.facts_for(ws, sample)
+    if backend_for(facts) == "ghidra":
+        return _open_ghidra(ws, sample, facts, toolchain, jobs=jobs, record_stage=record_stage)
+    return _open_fastdecomp(
+        ws,
+        sample,
+        facts,
+        toolchain,
+        jobs=jobs,
+        request_timeout=request_timeout,
+        record_stage=record_stage,
+    )
+
+
+def _open_ghidra(
+    ws: Workspace,
+    sample: Path,
+    facts: dict,
+    toolchain: Toolchain,
+    *,
+    jobs: int = 0,
+    record_stage: bool = True,
+) -> tuple[GhidraSession, dict]:
+    started = time.monotonic()
+    exe, script = ghidra.require(toolchain.settings.ghidra, toolchain.settings.repo)
+    project_dir = ws.artifact_path(ghidra_project_rel(sample))
+    session = GhidraSession(
+        sample,
+        project_dir,
+        launcher=exe,
+        script=script,
+        out_dir=ws.artifact_path("artifacts/decompile/ghidra"),
+        limit=INVENTORY_DECOMPILES,
+        threads=jobs,
+        log_path=ws.log_path("ghidra-decompile"),
+    )
+    info = session.run()
+    info.update(
+        format=facts.get("format"),
+        arch=facts.get("arch"),
+        bits=facts.get("bits"),
+        tool_version=ghidra.version(toolchain.settings.ghidra),
+    )
+    if not record_stage:
+        return session, info
+    inv = ghidra.write_inventory(ws.artifact_path(INVENTORY_REL), session.inventory, oep=unpack_oep(ws))
+    decompiled = len(inv["decompiled"])
+    functions = int(info.get("functions") or 0)
+    ok = functions > 0
+    ws.record_stage(
+        {
+            "id": STAGE_FD_OPEN,
+            "status": "ok" if ok else "failed",
+            "tool": "ghidra",
+            "tool_version": info["tool_version"] or __version__,
+            "duration_ms": int((time.monotonic() - started) * 1000),
+            "argv": session.argv,
+            "exit_code": 0 if ok else 1,
+            "summary": (
+                f"ghidra session: {functions} functions, {decompiled} decompiled, "
+                f"{info.get('workers')} workers, {info.get('elapsed_ms')} ms decompile"
+            ),
+            "artifacts": [INVENTORY_REL],
+            "verification": {
+                "gate": "decompile.session",
+                "result": "pass" if ok else "fail",
+                "detail": "inventory.total > 0" if ok else "no functions discovered",
+            },
+            "error": None
+            if ok
+            else {"message": "ghidra discovered no functions", "code": "decompile.empty"},
+            "data": {
+                "backend": "ghidra",
+                "functions": functions,
+                "decompiled": decompiled,
+                "threads": info.get("threads"),
+                "workers": info.get("workers"),
+                "elapsed_ms": info.get("elapsed_ms"),
+                "project": ghidra_project_rel(sample),
+            },
+        }
+    )
+    return session, info
+
+
+def _open_fastdecomp(
+    ws: Workspace,
+    sample: Path,
+    facts: dict,
+    toolchain: Toolchain,
+    *,
+    jobs: int = 0,
+    request_timeout: int = fastdecomp.DEFAULT_REQUEST_TIMEOUT,
+    record_stage: bool = True,
+) -> tuple[FastDecompSession, dict]:
+    started = time.monotonic()
+    exe = toolchain.path("fast-decomp")
     require_native(facts)
 
     project_dir = ws.artifact_path(project_rel(sample))
@@ -284,6 +397,11 @@ def annotate(
 ) -> dict:
     """Send annotations and record ``decompile:annotate``."""
     started = time.monotonic()
+    if not hasattr(session, "annotate"):
+        raise XaError(
+            "annotate needs a resident fast-decomp session (x86-64)",
+            code="ghidra.op",
+        )
     result = session.annotate(record=record, records=records, types=types, dry_run=dry_run)
     artifact_rel = "artifacts/decompile/annotations.jsonl"
     if records:

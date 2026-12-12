@@ -9,7 +9,7 @@
 | `xanalyzer-unpack-vmp` | triage 路由为 VMP | `xa unpack --tool vmp` → `xa fd` |
 | `xanalyzer-unpack-themida` | triage 路由为 Themida/WinLicense | `xa unpack --tool themida` → `xa fd` |
 | `xanalyzer-devirt-tvm` | 样本含 `.tvm0` | `xa devirt scan/run/verify` |
-| `xanalyzer-native-decompile` | 已脱壳 x86-64 PE/ELF | `xa fd open/info/decompile/xrefs` |
+| `xanalyzer-native-decompile` | 已脱壳 PE/ELF：x86-64 走 fast-decomp，PE32 走 Ghidra | `xa fd open/info/decompile/xrefs` |
 | `xanalyzer-emulation` | 需要观察函数行为或做 oracle 对比 | `xa emu run/diff` |
 | `xanalyzer-apk` | APK/DEX 目标 | `xa apk recon/extract/decompile/findrefs` |
 | `xanalyzer-yara` | 需要固化并校验打击特征 | `xa yara suggest/compile/scan/validate` |

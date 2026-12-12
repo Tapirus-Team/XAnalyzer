@@ -11,7 +11,8 @@ description: 用 fast-decomp 对已脱壳的 x86-64 PE/ELF 做会话式反编译
 
 能力边界：
 
-- **只支持 x86-64 PE/ELF**；x86/ARM64 在 `decompile:open` 前会被 `GateError("native.arch")` 挡下，交接 ida/ghidra/binja skill。
+- **x86-64 PE/ELF → fast-decomp**；**PE32 (x86) → Ghidra**（`xa fd open` 自动分派，见下节）。
+- 其他架构（ARM64 等）在 `decompile:open` 前被 `GateError("native.arch")` 挡下，交接 ida/binja skill。
 - `likely` / `__unknown` / `goto` 是上游输出的启发式标记，不是结论。
 - 反编译是静态结果，不做运行时证明。
 
@@ -44,13 +45,30 @@ MCP 等价：`xa_fd(ws_path, op="decompile", params={"function": "0x140001050"})
 
 op 白名单：`info/functions/decompile/disasm/xrefs/strings/globals/classes/class/vtables/callers/callees/common_refs/annotate/project_init/project_check/project_status/changes_since/help`。未知参数会被拒绝。
 
+## 32 位（PE32）走 Ghidra
+
+`xa fd open` 按 triage 的 `format/arch/bits` 分派：PE32 自动走 Ghidra headless，不报 `native.arch`。
+
+```powershell
+uv run xa fd open      --ws <ws> --json                    # backend=ghidra，info 里带 threads/workers/elapsed_ms
+uv run xa fd functions --ws <ws> --param limit=50 --json
+uv run xa fd decompile --ws <ws> --param address=0x401000 --json
+uv run xa fd open      --ws <ws> --jobs 4 --json           # 并行反编译线程数（默认取 Ghidra 线程池默认值）
+```
+
+- 一次 `analyzeHeadless` 运行完成“导入 + 分析 + 并行反编译”，产出与 fast-decomp 同 schema 的 `artifacts/decompile/inventory.json`（多出 `backend/threads/workers/elapsed_ms`，`report` §4 直接渲染）。
+- 项目缓存在 `artifacts/decompile/<binary>.ghidra/`：第二次起用 `-process -noanalysis`，省掉重新分析；`info.cached` 标记是否复用。
+- 后端只回答 `info/functions/decompile`：`disasm/xrefs/strings/annotate` 等需要常驻会话的 op 会返回 `ghidra.op`，不要硬试。
+- `info.workers` 是实际参与反编译的池线程数，`info.elapsed_ms` 只统计并行反编译阶段（不含导入与分析），做线程对比时看这两个字段。
+- Ghidra 版本从 `Ghidra/application.properties` 的 `application.version` 读取；安装路径用 `XA_GHIDRA` 或 `config/xanalyzer.toml` 的 `ghidra=` 覆盖。
+
 ## 门禁
 
 - `decompile:open` 的 `verification.result == "pass"`（`info.functions > 0`）才继续。
 - 覆盖率按**实际反编译过的函数**统计，不能写“全程序已分析”。
 - `likely`/未知块不得写进结论；需要断言时给出来源地址。
 - 大函数文本可能超过 60,000 字节：用 `max_bytes` + `offset` 翻页，不要假设一次返回全文。
-- 32 位/ARM64 明确交接，不在本工具流内硬做。
+- PE32 由 Ghidra 后端处理；ARM64 等其余架构明确交接 ida/binja，不在本工具流内硬做。
 - `native_decompile=false`、样本未脱壳或架构不支持时写 `NOT_RUN` 并说明交接目标，不得伪造函数结论。
 
 ## 常见坑

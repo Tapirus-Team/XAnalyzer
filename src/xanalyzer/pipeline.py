@@ -312,12 +312,15 @@ def _from_latest(ws: Workspace, stage: str) -> dict:
 def _fd_open(ctx: Context) -> dict:
     facts = triage.facts_for(ctx.ws)
     try:
-        decompile.require_native(facts)
+        decompile.backend_for(facts)
     except GateError as exc:
         return {"status": "skipped", "detail": exc.message}
     session, info = decompile.open(ctx.ws, toolchain=ctx.toolchain)
     session.close()
-    return {"status": "ok" if info.get("functions") else "failed", "detail": f"{info.get('functions')} functions"}
+    return {
+        "status": "ok" if info.get("functions") else "failed",
+        "detail": f"{info.get('functions')} functions via {info.get('backend') or 'fast-decomp'}",
+    }
 
 
 def _devirt_verify(ctx: Context) -> dict:

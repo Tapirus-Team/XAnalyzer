@@ -54,9 +54,14 @@ Rules:
   unpacking, not emulation.)
 - `xa_pipeline` returns `stopped_at`: `wrong_profile` and `needs_human` are valid outcomes,
   not errors. A stage that cannot run is recorded as NOT_RUN; never report it as a pass.
-- Gates: `xa_fd` is x86-64 PE/ELF only; `xa_apk` scans extracted DEX, not the APK container;
-  `xa_devirt(action="verify")` needs `allow_host_exec=True` because it executes patched images.
-- fast-decomp sessions are cached per workspace and closed after 30 idle minutes.
+- Gates: `xa_fd` dispatches by arch — x86-64 PE/ELF uses fast-decomp (resident session),
+  PE32 uses Ghidra headless (one batch pass; only `info`/`functions`/`decompile`, other ops
+  return `ghidra.op`). Other architectures return `native.arch`; `xa_apk` scans extracted
+  DEX, not the APK container; `xa_devirt(action="verify")` needs `allow_host_exec=True`
+  because it executes patched images.
+- fast-decomp sessions are cached per workspace and closed after 30 idle minutes. The Ghidra
+  project lives under `artifacts/decompile/<binary>.ghidra/`; report `threads`/`workers`/
+  `elapsed_ms` from its inventory when making parallel-decompilation claims.
 - YARA rules must stay ASCII; `xa_yara_validate` is the only evidence that a rule discriminates.
 - Read `reports/report.md` for cited evidence ids, and `manifest.json` for stage argv/hashes.
 """
@@ -301,7 +306,7 @@ def xa_emu(ws_path: str, action: str = "run", params: dict | None = None) -> dic
 @mcp.tool()
 @tool_safe
 def xa_fd(ws_path: str, op: str = "info", params: dict | None = None) -> dict:
-    """Native decompilation through a cached fast-decomp session (x86-64 PE/ELF only)."""
+    """Native decompilation through a cached session: fast-decomp for x86-64 PE/ELF, Ghidra for PE32. Ghidra answers info/functions/decompile; other ops need a resident decompiler."""
     if op not in fastdecomp.OPS:
         raise XaError(f"unknown fd op {op!r}", code="bad-param")
     ws = _ws(ws_path)
