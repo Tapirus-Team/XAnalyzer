@@ -10,6 +10,7 @@ from pathlib import Path
 from . import __version__
 from .config import Settings
 from .errors import GateError, ToolError
+from .tools import ghidra
 from .util import run_process
 
 PROBE_TIMEOUT = 15
@@ -64,6 +65,7 @@ class Toolchain:
             path = getattr(self.settings, attr)
             self.tools[name] = self._probe_tool(name, path, required, version_args)
         self.tools["tvm-python"] = self._probe_tvm()
+        self.tools["ghidra"] = self._probe_ghidra()
         self.tools["yara-x"] = self._probe_yara()
         self.tools["python-deps"] = self._probe_python_deps()
         self.features = self._compute_features()
@@ -125,6 +127,27 @@ class Toolchain:
             return tool
         tool.status = "ok"
         tool.version = f"capstone {run.stdout.strip()}"
+        return tool
+
+    def _probe_ghidra(self) -> Tool:
+        install = self.settings.ghidra
+        tool = Tool(name="ghidra", path=install, required=False)
+        if install is None:
+            tool.detail = "not found; xa fd downloads it into tools/ghidra on first PE32 use"
+            return tool
+        launcher = ghidra.launcher(install)
+        if not launcher.is_file():
+            tool.status = "failed"
+            tool.detail = f"{launcher} is missing"
+            return tool
+        tool.status = "ok"
+        tool.version = ghidra.version(install) or "unknown"
+        local = (self.settings.repo / ghidra.LOCAL_REL).resolve()
+        tool.detail = (
+            "package-local tools/ghidra"
+            if install.resolve() == local
+            else "from XA_GHIDRA/GHIDRA_HOME"
+        )
         return tool
 
     def _probe_yara(self) -> Tool:

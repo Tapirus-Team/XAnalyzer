@@ -83,10 +83,10 @@ class Settings:
         )
         ghidra = _pick(
             os.environ.get("XA_GHIDRA"),
+            os.environ.get("GHIDRA_HOME"),
+            os.environ.get("GHIDRA_INSTALL_DIR"),
             toml.get("ghidra"),
-            "E:/tools/Disasm/ghidra",
-            "C:/tools/ghidra",
-            "C:/ghidra",
+            repo / "tools" / "ghidra",
         )
         tvm_root = _pick(
             os.environ.get("XA_TVM_ROOT"),

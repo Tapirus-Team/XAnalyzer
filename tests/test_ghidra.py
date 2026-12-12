@@ -1,11 +1,15 @@
 from __future__ import annotations
 
+import hashlib
 import json
+import zipfile
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from xanalyzer import decompile
+from xanalyzer.config import Settings
 from xanalyzer.errors import GateError, ToolError, XaError
 from xanalyzer.tools import ghidra
 from xanalyzer.util import ToolRun, read_json
@@ -186,3 +190,101 @@ def test_backend_for_dispatch():
     with pytest.raises(GateError) as exc:
         decompile.backend_for({"format": "APK", "arch": "arm64", "bits": 64})
     assert exc.value.code == "native.format"
+
+
+# -- install discovery and bootstrap ------------------------------------
+
+
+def _fake_install(root: Path) -> Path:
+    launcher = ghidra.launcher(root)
+    launcher.parent.mkdir(parents=True)
+    launcher.write_text("echo launcher", encoding="utf-8")
+    return root
+
+
+def _fake_zip(path: Path, *, roots: tuple[str, ...] = ("ghidra_12.1.2_PUBLIC",)) -> Path:
+    with zipfile.ZipFile(path, "w") as zf:
+        for root in roots:
+            zf.writestr(f"{root}/support/analyzeHeadless.bat", "echo launcher")
+    return path
+
+
+def test_settings_prefers_ghidra_env(tmp_path, monkeypatch):
+    install = _fake_install(tmp_path / "system-ghidra")
+    monkeypatch.delenv("XA_GHIDRA", raising=False)
+    monkeypatch.delenv("GHIDRA_INSTALL_DIR", raising=False)
+    monkeypatch.setenv("GHIDRA_HOME", str(install))
+    assert Settings.load().ghidra == install
+
+    monkeypatch.setenv("XA_GHIDRA", str(install))
+    monkeypatch.delenv("GHIDRA_HOME")
+    assert Settings.load().ghidra == install
+
+
+def test_resolve_uses_env_install(tmp_path, monkeypatch):
+    install = _fake_install(tmp_path / "system-ghidra")
+    settings = SimpleNamespace(repo=tmp_path, ghidra=install)
+
+    def explode(*_args, **_kwargs):
+        raise AssertionError("must not download when an env install exists")
+
+    monkeypatch.setattr(ghidra, "install", explode)
+    assert ghidra.resolve(settings) == install
+
+
+def test_resolve_uses_package_local_copy(tmp_path, monkeypatch):
+    _fake_install(tmp_path / "tools" / "ghidra")
+    settings = SimpleNamespace(repo=tmp_path, ghidra=None)
+
+    def explode(*_args, **_kwargs):
+        raise AssertionError("local copy must win over a download")
+
+    monkeypatch.setattr(ghidra, "install", explode)
+    assert ghidra.resolve(settings) == tmp_path / "tools" / "ghidra"
+
+
+def test_resolve_downloads_into_tools(tmp_path, monkeypatch):
+    archive = _fake_zip(tmp_path / "release.zip")
+    digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+    monkeypatch.setattr(ghidra, "GHIDRA_SHA256", digest)
+    monkeypatch.setattr(ghidra, "_log", lambda _msg: None)
+    monkeypatch.setattr(ghidra, "_fetch", lambda url, dest, *, log: Path(dest).write_bytes(archive.read_bytes()))
+
+    settings = SimpleNamespace(repo=tmp_path, ghidra=None)
+    install = ghidra.resolve(settings)
+    assert install == tmp_path / "tools" / "ghidra"
+    assert ghidra.launcher(install).read_text(encoding="utf-8") == "echo launcher"
+    assert ghidra.version(install) == ""
+
+
+def test_install_rejects_wrong_hash(tmp_path, monkeypatch):
+    archive = _fake_zip(tmp_path / "release.zip")
+    monkeypatch.setattr(ghidra, "GHIDRA_SHA256", "0" * 64)
+    monkeypatch.setattr(ghidra, "_log", lambda _msg: None)
+    monkeypatch.setattr(ghidra, "_fetch", lambda url, dest, *, log: Path(dest).write_bytes(archive.read_bytes()))
+
+    with pytest.raises(ToolError) as exc:
+        ghidra.install(tmp_path)
+    assert exc.value.code == "ghidra.download"
+    assert not (tmp_path / "tools" / "ghidra").exists()
+
+
+def test_resolve_offline_raises_gate(tmp_path, monkeypatch):
+    monkeypatch.setattr(ghidra, "_log", lambda _msg: None)
+
+    def offline(_url, _dest, *, log):
+        raise ToolError("no network", code="ghidra.download")
+
+    monkeypatch.setattr(ghidra, "_fetch", offline)
+    settings = SimpleNamespace(repo=tmp_path, ghidra=None)
+    with pytest.raises(GateError) as exc:
+        ghidra.resolve(settings)
+    assert exc.value.code == "native.ghidra_missing"
+    assert "no network" in exc.value.message
+
+
+def test_extract_requires_single_root(tmp_path):
+    archive = _fake_zip(tmp_path / "bad.zip", roots=("a", "b"))
+    with pytest.raises(ToolError) as exc:
+        ghidra._extract(archive, tmp_path / "out")
+    assert exc.value.code == "ghidra.download"

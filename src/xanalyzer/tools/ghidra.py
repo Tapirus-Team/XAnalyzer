@@ -7,10 +7,16 @@ analyzeHeadless run with ``scripts/ghidra/XaDecompileParallel.java`` writes an
 
 from __future__ import annotations
 
+import hashlib
+import os
 import re
+import shutil
 import sys
+import tempfile
+import urllib.request
+import zipfile
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from ..errors import GateError, ToolError, XaError
 from ..util import read_json, run_process, write_json
@@ -21,11 +27,132 @@ PROJECT_NAME = "Xa"
 SUPPORTED_OPS = ("info", "functions", "decompile")
 _SUMMARY = re.compile(r"xa-ghidra: (\d+)/(\d+) decompiled, (\d+) ms, threads=(\d+), workers=(\d+)")
 
+# Pinned release; the sha256 is GitHub's asset digest. Bump both together.
+GHIDRA_VERSION = "12.1.2"
+GHIDRA_BUILD = "20260605"
+GHIDRA_ZIP = f"ghidra_{GHIDRA_VERSION}_PUBLIC_{GHIDRA_BUILD}.zip"
+GHIDRA_URL = (
+    "https://github.com/NationalSecurityAgency/ghidra/releases/download/"
+    f"Ghidra_{GHIDRA_VERSION}_build/{GHIDRA_ZIP}"
+)
+GHIDRA_SHA256 = "b62e81a0390618466c019c60d8c2f796ced2509c4c1aea4a37644a77272cf99d"
+LOCAL_REL = Path("tools") / "ghidra"
+
 
 def launcher(install: Path) -> Path:
     """The headless launcher inside a Ghidra install."""
     name = "analyzeHeadless.bat" if sys.platform == "win32" else "analyzeHeadless"
     return install / "support" / name
+
+
+def _log(message: str) -> None:
+    print(message, flush=True)
+
+
+def resolve(settings) -> Path:
+    """Env var install, else the package-local copy, else a fresh download.
+
+    The environment wins so a system Ghidra (GHIDRA_HOME / GHIDRA_INSTALL_DIR)
+    is used as-is; without one the pinned release is unpacked under tools/ghidra.
+    """
+    local = settings.repo / LOCAL_REL
+    for candidate in (settings.ghidra, local):
+        if candidate is not None and launcher(candidate).is_file():
+            return candidate
+    try:
+        return install(settings.repo)
+    except ToolError as exc:
+        raise GateError(
+            "native.ghidra_missing",
+            f"{exc.message}; set GHIDRA_HOME or place a Ghidra install at {local}",
+            result="not_run",
+            code="native.ghidra_missing",
+        ) from exc
+
+
+def install(repo: Path, *, log: Callable[[str], None] | None = _log) -> Path:
+    """Download and unpack the pinned Ghidra release under ``repo/tools/ghidra``."""
+    dest = repo / LOCAL_REL
+    if launcher(dest).is_file():
+        return dest
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    work = Path(tempfile.mkdtemp(prefix="xa-ghidra-", dir=dest.parent))
+    try:
+        archive = work / GHIDRA_ZIP
+        if log:
+            log(f"ghidra: downloading {GHIDRA_URL} -> {dest}")
+        _fetch(GHIDRA_URL, archive, log=log)
+        digest = _sha256(archive)
+        if digest != GHIDRA_SHA256:
+            raise ToolError(
+                f"sha256 mismatch for {GHIDRA_ZIP}: {digest}",
+                code="ghidra.download",
+            )
+        staged = work / "install"
+        staged.mkdir()
+        try:
+            _extract(archive, staged)
+        except zipfile.BadZipFile as exc:
+            raise ToolError(f"cannot unpack {GHIDRA_ZIP}: {exc}", code="ghidra.download") from exc
+        if not launcher(staged).is_file():
+            raise ToolError(
+                f"{GHIDRA_ZIP} has no support/{launcher(Path('')).name}",
+                code="ghidra.download",
+            )
+        if dest.exists():
+            shutil.rmtree(dest)
+        os.replace(staged, dest)
+        if log:
+            log(f"ghidra: installed {GHIDRA_VERSION} at {dest}")
+        return dest
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def _fetch(url: str, dest: Path, *, log: Callable[[str], None] | None) -> None:
+    try:
+        with urllib.request.urlopen(url, timeout=60) as response, open(dest, "wb") as fh:
+            total = int(response.headers.get("Content-Length") or 0)
+            done = 0
+            while True:
+                chunk = response.read(1 << 20)
+                if not chunk:
+                    break
+                fh.write(chunk)
+                done += len(chunk)
+                if log and total and done % (64 << 20) < (1 << 20):
+                    log(f"ghidra: {done // (1 << 20)}/{total // (1 << 20)} MiB")
+    except OSError as exc:
+        raise ToolError(f"cannot download {url}: {exc}", code="ghidra.download") from exc
+
+
+def _sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for block in iter(lambda: fh.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def _extract(archive: Path, dest: Path) -> None:
+    """Unpack the release, dropping its single top-level directory."""
+    with zipfile.ZipFile(archive) as zf:
+        members = [item for item in zf.infolist() if not item.is_dir()]
+        roots = {item.filename.split("/", 1)[0] for item in members}
+        if len(roots) != 1:
+            raise ToolError(
+                f"{archive.name} has {len(roots)} top-level entries, expected 1",
+                code="ghidra.download",
+            )
+        prefix = roots.pop() + "/"
+        for item in members:
+            relative = item.filename[len(prefix):]
+            if not relative:
+                continue
+            target = dest / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with zf.open(item) as src, open(target, "wb") as out:
+                shutil.copyfileobj(src, out)
 
 
 def require(install: Path | None, repo: Path) -> tuple[Path, Path]:

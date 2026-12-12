@@ -60,7 +60,10 @@ uv run xa fd open      --ws <ws> --jobs 4 --json           # 并行反编译线�
 - 项目缓存在 `artifacts/decompile/<binary>.ghidra/`：第二次起用 `-process -noanalysis`，省掉重新分析；`info.cached` 标记是否复用。
 - 后端只回答 `info/functions/decompile`：`disasm/xrefs/strings/annotate` 等需要常驻会话的 op 会返回 `ghidra.op`，不要硬试。
 - `info.workers` 是实际参与反编译的池线程数，`info.elapsed_ms` 只统计并行反编译阶段（不含导入与分析），做线程对比时看这两个字段。
-- Ghidra 版本从 `Ghidra/application.properties` 的 `application.version` 读取；安装路径用 `XA_GHIDRA` 或 `config/xanalyzer.toml` 的 `ghidra=` 覆盖。
+- Ghidra 版本从 `Ghidra/application.properties` 的 `application.version` 读取。
+- 安装发现顺序：`XA_GHIDRA` → `GHIDRA_HOME` → `GHIDRA_INSTALL_DIR` → `config/xanalyzer.toml` 的 `ghidra=` → 本包 `tools/ghidra/`。环境变量存在就直接用系统安装，不下载。
+- 以上都没有时，第一次 PE32 反编译会自动下载固定版本到 `tools/ghidra/`（版本与 sha256 写死在 `src/xanalyzer/tools/ghidra.py`，校验后解包）；离线失败报 `native.ghidra_missing`，不会静默跳过。
+- `xa doctor --json` 的 `tools` 里有 `ghidra` 条目：`path`、`version`、`detail`（`package-local tools/ghidra` 或 `from XA_GHIDRA/GHIDRA_HOME`）。
 
 ## 门禁
 

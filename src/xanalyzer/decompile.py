@@ -237,7 +237,8 @@ def _open_ghidra(
     record_stage: bool = True,
 ) -> tuple[GhidraSession, dict]:
     started = time.monotonic()
-    exe, script = ghidra.require(toolchain.settings.ghidra, toolchain.settings.repo)
+    install = ghidra.resolve(toolchain.settings)
+    exe, script = ghidra.require(install, toolchain.settings.repo)
     project_dir = ws.artifact_path(ghidra_project_rel(sample))
     session = GhidraSession(
         sample,
@@ -254,7 +255,7 @@ def _open_ghidra(
         format=facts.get("format"),
         arch=facts.get("arch"),
         bits=facts.get("bits"),
-        tool_version=ghidra.version(toolchain.settings.ghidra),
+        tool_version=ghidra.version(install),
     )
     if not record_stage:
         return session, info
