@@ -140,19 +140,18 @@ class Toolchain:
             tool.status = "failed"
             tool.detail = f"{launcher} is missing"
             return tool
-        major = ghidra.java_major()
-        if major is None or major < ghidra.MIN_JAVA:
-            tool.status = "failed"
-            tool.detail = f"needs JDK {ghidra.MIN_JAVA}+; found {major if major else 'none'}"
-            return tool
+        java = ghidra.find_java(self.settings)
         tool.status = "ok"
         tool.version = ghidra.version(install) or "unknown"
         local = (self.settings.repo / ghidra.LOCAL_REL).resolve()
-        tool.detail = (
+        notes = [
             "package-local tools/ghidra"
             if install.resolve() == local
             else "from XA_GHIDRA/GHIDRA_HOME"
-        )
+        ]
+        if java is None:
+            notes.append("JDK 21+ missing; first PE32 run downloads it into tools/jdk")
+        tool.detail = "; ".join(notes)
         return tool
 
     def _probe_yara(self) -> Tool:

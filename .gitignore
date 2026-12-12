@@ -17,4 +17,5 @@ tests/fixtures/pe-gnu-marker.exe
 tests/fixtures/fake_pe_*.exe
 3rdparty/
 tools/ghidra/
+tools/jdk/
 *.log

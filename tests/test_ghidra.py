@@ -65,11 +65,14 @@ def _fake_run(monkeypatch, *, inventory: dict | None = INVENTORY, stdout: str | 
 def _session(tmp_path, **kwargs):
     sample = tmp_path / "sample.exe"
     sample.write_bytes(b"MZ")
+    script = tmp_path / "scripts" / "ghidra" / "XaDecompileParallel.java"
+    script.parent.mkdir(parents=True)
+    script.write_text("class XaDecompileParallel {}\n", encoding="utf-8")
     return ghidra.GhidraSession(
         sample,
         tmp_path / "proj",
         launcher=tmp_path / "ghidra" / "support" / "analyzeHeadless.bat",
-        script=tmp_path / "scripts" / "ghidra" / "XaDecompileParallel.java",
+        script=script,
         out_dir=tmp_path / "out",
         **kwargs,
     )
@@ -305,21 +308,98 @@ def test_install_rejects_incomplete_tree(tmp_path, monkeypatch):
     assert "not a complete Ghidra install" in exc.value.message
 
 
-def test_require_java_gate(monkeypatch):
+def _java_exe(root: Path) -> Path:
+    exe = root / "bin" / ghidra.JAVA_NAME
+    exe.parent.mkdir(parents=True)
+    exe.write_text("", encoding="utf-8")
+    return exe
+
+
+def test_resolve_java_uses_env_jdk(monkeypatch, tmp_path):
+    exe = _java_exe(tmp_path / "jdk")
+    settings = SimpleNamespace(repo=tmp_path)
+    monkeypatch.setattr(ghidra, "java_exe", lambda: exe)
+    monkeypatch.setattr(ghidra, "java_major", lambda _exe: 25)
+
+    def explode(*_args, **_kwargs):
+        raise AssertionError("must not download when a JDK 21+ is on JAVA_HOME/PATH")
+
+    monkeypatch.setattr(ghidra, "_unpack_release", explode)
+    assert ghidra.resolve_java(settings) == exe
+
+
+def test_find_java_skips_old_jdk(monkeypatch, tmp_path):
+    old = _java_exe(tmp_path / "old")
+    local = _java_exe(tmp_path / "tools" / "jdk")
+    settings = SimpleNamespace(repo=tmp_path)
+    monkeypatch.setattr(ghidra, "java_exe", lambda: old)
+    monkeypatch.setattr(ghidra, "java_major", lambda exe: 17 if exe == old else 21)
+    assert ghidra.find_java(settings) == local
+
+
+def test_resolve_java_downloads_when_missing(monkeypatch, tmp_path):
+    settings = SimpleNamespace(repo=tmp_path)
     monkeypatch.setattr(ghidra, "java_exe", lambda: None)
+    monkeypatch.setattr(ghidra, "java_major", lambda _exe: 21)
+
+    def unpack(_url, _digest, _filename, dest, *, log):
+        _java_exe(dest)
+
+    monkeypatch.setattr(ghidra, "_unpack_release", unpack)
+    exe = ghidra.resolve_java(settings)
+    assert exe == tmp_path / "tools" / "jdk" / "bin" / ghidra.JAVA_NAME
+
+
+def test_resolve_java_offline_raises_gate(monkeypatch, tmp_path):
+    settings = SimpleNamespace(repo=tmp_path)
+    monkeypatch.setattr(ghidra, "java_exe", lambda: None)
+
+    def offline(*_args, **_kwargs):
+        raise ToolError("no network", code="ghidra.java")
+
+    monkeypatch.setattr(ghidra, "_unpack_release", offline)
     with pytest.raises(GateError) as exc:
-        ghidra.require_java()
+        ghidra.resolve_java(settings)
     assert exc.value.code == "native.ghidra_java"
     assert exc.value.result == "not_run"
 
-    monkeypatch.setattr(ghidra, "java_exe", lambda: Path("C:/jdk/bin/java.exe"))
-    monkeypatch.setattr(ghidra, "java_major", lambda: 17)
-    with pytest.raises(GateError) as exc:
-        ghidra.require_java()
-    assert "17" in exc.value.message
 
-    monkeypatch.setattr(ghidra, "java_major", lambda: 21)
-    ghidra.require_java()  # JDK 21 is the minimum
+def test_session_sets_java_home(tmp_path, monkeypatch):
+    seen: dict = {}
+    monkeypatch.setattr(ghidra, "java_major", lambda _exe: 21)
+
+    def run(argv, **kwargs):
+        seen.update(kwargs)
+        out = Path(argv[-3])
+        out.mkdir(parents=True, exist_ok=True)
+        (out / "inventory.json").write_text(json.dumps(INVENTORY), encoding="utf-8")
+        return ToolRun(
+            argv=[str(item) for item in argv],
+            cwd=str(kwargs.get("cwd")),
+            exit_code=0,
+            stdout=SUMMARY.format(path=out),
+        )
+
+    monkeypatch.setattr(ghidra, "run_process", run)
+    java = _java_exe(tmp_path / "jdk")
+    session = _session(tmp_path, java=java)
+    session.run()
+    assert seen["env"]["JAVA_HOME"] == str(tmp_path / "jdk")
+
+
+def test_session_compiles_script_per_jdk(tmp_path, monkeypatch):
+    monkeypatch.setattr(ghidra, "java_major", lambda _exe: 21)
+    calls = _fake_run(monkeypatch)
+    java = _java_exe(tmp_path / "jdk")
+    session = _session(tmp_path, java=java)
+    session.run()
+
+    argv = calls[0]
+    script_dir = Path(argv[argv.index("-scriptPath") + 1])
+    assert script_dir == session.out_dir / "script-jdk21"
+    assert (script_dir / "XaDecompileParallel.java").read_text(encoding="utf-8") == (
+        "class XaDecompileParallel {}\n"
+    )
 
 
 def test_log_writes_stderr(capsys):

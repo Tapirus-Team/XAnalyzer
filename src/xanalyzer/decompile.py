@@ -239,7 +239,7 @@ def _open_ghidra(
     started = time.monotonic()
     install = ghidra.resolve(toolchain.settings)
     exe, script = ghidra.require(install, toolchain.settings.repo)
-    ghidra.require_java()
+    java = ghidra.resolve_java(toolchain.settings)
     project_dir = ws.artifact_path(ghidra_project_rel(sample))
     session = GhidraSession(
         sample,
@@ -250,6 +250,7 @@ def _open_ghidra(
         limit=INVENTORY_DECOMPILES,
         threads=jobs,
         log_path=ws.log_path("ghidra-decompile"),
+        java=java,
     )
     info = session.run()
     info.update(
@@ -257,6 +258,7 @@ def _open_ghidra(
         arch=facts.get("arch"),
         bits=facts.get("bits"),
         tool_version=ghidra.version(install),
+        java=str(java),
     )
     if not record_stage:
         return session, info

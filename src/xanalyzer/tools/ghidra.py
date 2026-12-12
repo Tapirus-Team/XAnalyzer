@@ -38,6 +38,17 @@ GHIDRA_URL = (
 GHIDRA_SHA256 = "b62e81a0390618466c019c60d8c2f796ced2509c4c1aea4a37644a77272cf99d"
 LOCAL_REL = Path("tools") / "ghidra"
 
+# Temurin 21 LTS; Ghidra refuses to start below JDK 21 (application.java.min=21).
+JDK_VERSION = "21.0.13.1+2"
+JDK_ZIP = "OpenJDK21U-jdk_x64_windows_hotspot_21.0.13.1_2.zip"
+JDK_URL = (
+    "https://github.com/adoptium/temurin21-binaries/releases/download/"
+    f"jdk-21.0.13.1%2B2/{JDK_ZIP}"
+)
+JDK_SHA256 = "bbebea1469996b276683c9299c227b294f85c847039c82633218186a4ad4fbf2"
+JDK_REL = Path("tools") / "jdk"
+JAVA_NAME = "java.exe" if sys.platform == "win32" else "java"
+
 
 def launcher(install: Path) -> Path:
     """The headless launcher inside a Ghidra install."""
@@ -57,18 +68,15 @@ def java_exe() -> Path | None:
     """JAVA_HOME/bin/java first, then PATH."""
     home = os.environ.get("JAVA_HOME")
     if home:
-        exe = Path(home) / "bin" / ("java.exe" if sys.platform == "win32" else "java")
+        exe = Path(home) / "bin" / JAVA_NAME
         if exe.is_file():
             return exe
     found = shutil.which("java")
     return Path(found) if found else None
 
 
-def java_major() -> int | None:
-    """Major version of the JDK on JAVA_HOME/PATH; None when missing or unparsable."""
-    exe = java_exe()
-    if exe is None:
-        return None
+def java_major(exe: Path) -> int | None:
+    """Major version reported by ``exe -version``; None when missing or unparsable."""
     try:
         run = run_process([str(exe), "-version"], timeout=30)
     except ToolError:
@@ -77,24 +85,50 @@ def java_major() -> int | None:
     return int(match.group(1)) if match else None
 
 
-def require_java() -> None:
-    """Ghidra's launcher refuses to start below JDK 21 (application.java.min=21)."""
-    exe = java_exe()
-    if exe is None:
+def find_java(settings) -> Path | None:
+    """First JDK >= 21 among JAVA_HOME/PATH and the package-local tools/jdk."""
+    for exe in (java_exe(), settings.repo / JDK_REL / "bin" / JAVA_NAME):
+        if exe is not None and exe.is_file() and (java_major(exe) or 0) >= MIN_JAVA:
+            return exe
+    return None
+
+
+def resolve_java(settings) -> Path:
+    """Use a JDK 21+, or download Temurin 21 into ``tools/jdk`` and use that."""
+    exe = find_java(settings)
+    if exe is not None:
+        return exe
+    try:
+        return install_java(settings.repo)
+    except ToolError as exc:
         raise GateError(
             "native.ghidra_java",
-            f"Ghidra needs a JDK {MIN_JAVA}+; set JAVA_HOME or install one",
+            f"{exc.message}; install a JDK {MIN_JAVA}+ and set JAVA_HOME",
             result="not_run",
             code="native.ghidra_java",
+        ) from exc
+
+
+def install_java(repo: Path, *, log: Callable[[str], None] | None = _log) -> Path:
+    """Download the pinned Temurin 21 JDK under ``repo/tools/jdk``."""
+    if sys.platform != "win32":
+        raise ToolError(
+            "automatic JDK download is Windows-only; install a JDK 21+ and set JAVA_HOME",
+            code="ghidra.java",
         )
-    major = java_major()
-    if major is None or major < MIN_JAVA:
-        raise GateError(
-            "native.ghidra_java",
-            f"Ghidra needs a JDK {MIN_JAVA}+, {exe} reports {major or 'unknown'}",
-            result="not_run",
-            code="native.ghidra_java",
+    dest = repo / JDK_REL
+    exe = dest / "bin" / JAVA_NAME
+    if exe.is_file() and (java_major(exe) or 0) >= MIN_JAVA:
+        return exe
+    _unpack_release(JDK_URL, JDK_SHA256, JDK_ZIP, dest, log=log)
+    if not exe.is_file() or (java_major(exe) or 0) < MIN_JAVA:
+        raise ToolError(
+            f"{JDK_ZIP} has no bin/{JAVA_NAME} >= {MIN_JAVA}",
+            code="ghidra.java",
         )
+    if log:
+        log(f"jdk: installed {JDK_VERSION} at {dest}")
+    return exe
 
 
 def resolve(settings) -> Path:
@@ -123,38 +157,47 @@ def install(repo: Path, *, log: Callable[[str], None] | None = _log) -> Path:
     dest = repo / LOCAL_REL
     if launcher(dest).is_file():
         return dest
+    _unpack_release(GHIDRA_URL, GHIDRA_SHA256, GHIDRA_ZIP, dest, log=log)
+    if not launcher(dest).is_file() or not (
+        dest / "Ghidra" / "application.properties"
+    ).is_file():
+        raise ToolError(
+            f"{GHIDRA_ZIP} is not a complete Ghidra install",
+            code="ghidra.download",
+        )
+    if log:
+        log(f"ghidra: installed {GHIDRA_VERSION} at {dest}")
+    return dest
+
+
+def _unpack_release(
+    url: str,
+    digest: str,
+    filename: str,
+    dest: Path,
+    *,
+    log: Callable[[str], None] | None,
+) -> None:
+    """Download, sha256-check, strip the single root dir, replace ``dest``."""
     dest.parent.mkdir(parents=True, exist_ok=True)
-    work = Path(tempfile.mkdtemp(prefix="xa-ghidra-", dir=dest.parent))
+    work = Path(tempfile.mkdtemp(prefix="xa-release-", dir=dest.parent))
     try:
-        archive = work / GHIDRA_ZIP
+        archive = work / filename
         if log:
-            log(f"ghidra: downloading {GHIDRA_URL} -> {dest}")
-        _fetch(GHIDRA_URL, archive, log=log)
-        digest = _sha256(archive)
-        if digest != GHIDRA_SHA256:
-            raise ToolError(
-                f"sha256 mismatch for {GHIDRA_ZIP}: {digest}",
-                code="ghidra.download",
-            )
+            log(f"downloading {url} -> {dest}")
+        _fetch(url, archive, log=log)
+        found = _sha256(archive)
+        if found != digest:
+            raise ToolError(f"sha256 mismatch for {filename}: {found}", code="ghidra.download")
         staged = work / "install"
         staged.mkdir()
         try:
             _extract(archive, staged)
         except zipfile.BadZipFile as exc:
-            raise ToolError(f"cannot unpack {GHIDRA_ZIP}: {exc}", code="ghidra.download") from exc
-        if not launcher(staged).is_file() or not (
-            staged / "Ghidra" / "application.properties"
-        ).is_file():
-            raise ToolError(
-                f"{GHIDRA_ZIP} is not a complete Ghidra install",
-                code="ghidra.download",
-            )
+            raise ToolError(f"cannot unpack {filename}: {exc}", code="ghidra.download") from exc
         if dest.exists():
             shutil.rmtree(dest)
         os.replace(staged, dest)
-        if log:
-            log(f"ghidra: installed {GHIDRA_VERSION} at {dest}")
-        return dest
     finally:
         shutil.rmtree(work, ignore_errors=True)
 
@@ -264,6 +307,7 @@ class GhidraSession:
         threads: int = 0,
         timeout: int = DEFAULT_TIMEOUT,
         log_path: str | Path | None = None,
+        java: Path | None = None,
     ) -> None:
         self.binary = Path(binary)
         self.project_dir = Path(project_dir)
@@ -274,6 +318,7 @@ class GhidraSession:
         self.threads = threads
         self.timeout = timeout
         self.log_path = Path(log_path) if log_path else None
+        self.java = Path(java) if java else None
         self.token: str = "ghidra"
         self.info: dict | None = None
         self.argv: list[str] = []
@@ -281,10 +326,25 @@ class GhidraSession:
         self._closed = False
 
     # -- lifecycle -------------------------------------------------------
+    def _script_path(self) -> Path:
+        """Per-JDK copy: Ghidra caches compiled classes by source directory, not JDK,
+        so a bundle built by another JDK would fail with UnsupportedClassVersionError."""
+        if self.java is None or not self.script.is_file():
+            return self.script
+        major = java_major(self.java) or 0
+        target_dir = self.out_dir / f"script-jdk{major}"
+        target = target_dir / self.script.name
+        source = self.script.read_bytes()
+        target_dir.mkdir(parents=True, exist_ok=True)
+        if not target.is_file() or target.read_bytes() != source:
+            target.write_bytes(source)
+        return target
+
     def run(self) -> dict:
         """Import on first use, then decompile; returns the parsed info."""
         self.project_dir.mkdir(parents=True, exist_ok=True)
         self.out_dir.mkdir(parents=True, exist_ok=True)
+        script = self._script_path()
         cached = (self.project_dir / f"{PROJECT_NAME}.gpr").is_file()
         argv = [str(self.launcher), str(self.project_dir), PROJECT_NAME]
         if cached:
@@ -293,19 +353,24 @@ class GhidraSession:
             argv += ["-import", str(self.binary)]
         argv += [
             "-scriptPath",
-            str(self.script.parent),
+            str(script.parent),
             "-postScript",
-            self.script.name,
+            script.name,
             str(self.out_dir),
             str(self.limit),
             str(self.threads),
         ]
         self.argv = argv
+        env = None
+        if self.java is not None:
+            # the downloaded JDK is not on PATH; Ghidra's launcher reads JAVA_HOME
+            env = {**os.environ, "JAVA_HOME": str(self.java.parent.parent)}
         run = run_process(
             argv,
             cwd=self.project_dir.parent,
             timeout=self.timeout,
             log_path=self.log_path,
+            env=env,
         )
         inventory_path = self.out_dir / "inventory.json"
         summary = _SUMMARY.search(run.stdout or "")
