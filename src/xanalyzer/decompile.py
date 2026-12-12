@@ -49,6 +49,7 @@ INVENTORY_FUNCTIONS = 200
 INVENTORY_DECOMPILES = 8
 INVENTORY_TEXT = 20000
 THUNK_BYTES = 8
+CALLEE_KINDS = ("call", "tail")
 
 
 def _address_key(value: Any) -> int:
@@ -73,10 +74,12 @@ def _decompile_one(session: FastDecompSession, item: dict) -> tuple[dict | None,
         "truncated": bool(result.get("truncated")) or len(text) > INVENTORY_TEXT,
         "text": text[:INVENTORY_TEXT],
     }
+    # A forwarding thunk jumps to its target, and the decompiler records that as
+    # `tail`, not `call`; follow both or the chain stops at the thunk.
     callees = [
         str(call["address"])
         for call in result.get("callees") or []
-        if call.get("kind") == "call" and call.get("address")
+        if call.get("kind") in CALLEE_KINDS and call.get("address")
     ]
     # A body that only forwards to another function says nothing about the sample;
     # keep following its callees instead of spending a slot on it.

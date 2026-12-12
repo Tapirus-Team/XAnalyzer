@@ -34,6 +34,15 @@ XAnalyzer is a local, read-only reverse-engineering toolflow. Always work on a w
 copy under `workspaces/`, never on the original sample, and prefer `xa_pipeline` over
 hand-driving stages.
 
+Default answer: explain how it works, then show the evidence.
+- Describe the mechanism, not the stage: which function does the work, which call chain
+  reaches it, which check or handler it implements.
+- Every claim carries its source: an evidence id from `reports/report.md`, an artifact
+  path, or the decompiled body / tool output it came from. What was not run is NOT_RUN.
+- "What does it do" and "which part really works" mean: name the worker, walk its callees,
+  and quote the lines that prove it. Exit status alone is not an answer.
+- Reply order: mechanism -> evidence -> limits. Never open with a tool log.
+
 Rules:
 - `xa_pipeline` returns `stopped_at`: `wrong_profile` and `needs_human` are valid outcomes,
   not errors. A stage that cannot run is recorded as NOT_RUN; never report it as a pass.
