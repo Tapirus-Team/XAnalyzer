@@ -12,6 +12,12 @@ description: 用 xa-emu（x86rc-emu 引擎）对 PE 入口或裸 x86-64 代码�
 - `--mode pe`：映射活动 PE、按入口执行，导入调用落到 vmp-unpack catalog 的**合成 stub**；
 - `--mode code`：把裸 x86-64 字节加载到 `--base` 地址，带栈与 sentinel 返回地址。
 
+**模拟只走 `xa emu`。** 不要用 Python `unicorn` / `qiling` / 自写解释器代替：
+
+- `xa-emu` 是 `tools/xa-emu` crate 的产物（依赖 `3rdparty/x86rc-emu`），`xa doctor` 解析到 `bin/xa-emu.exe`；
+- 要模拟任意地址的函数，用 `--mode code` + `--base` + `--reg`（必要时 `--stack`、`--max-steps`），不要把二进制喂给别的模拟器；
+- `3rdparty/unthemidator` 内部确实用 Unicorn，但那是**脱壳工具**，不是分析用的模拟执行；看到它不代表可以用 Unicorn 手搓。
+
 能力边界：
 
 - 只支持整数指令；SSE/x87/AVX 触发 unsupported hook。
