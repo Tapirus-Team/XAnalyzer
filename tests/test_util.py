@@ -1,10 +1,14 @@
 import importlib.util
+import os
+from pathlib import Path
 
 import pytest
 
 from xanalyzer import __version__
 from xanalyzer.errors import GateError, ToolError, XaError
 from xanalyzer.util import (
+    _plain_path,
+    _within,
     ensure_under,
     read_json,
     run_process,
@@ -53,6 +57,34 @@ def test_ensure_under_accepts_relative_and_absolute(tmp_path):
     inner = root / "artifacts" / "a.json"
     assert ensure_under(root, "artifacts/a.json") == inner.resolve()
     assert ensure_under(root, inner) == inner.resolve()
+
+
+def test_plain_path_strips_windows_extended_prefix():
+    assert _plain_path("\\\\?\\D:\\ws\\a.java") == "D:\\ws\\a.java"
+    assert _plain_path("\\\\?\\UNC\\srv\\share\\a.java") == "\\\\srv\\share\\a.java"
+    assert _plain_path("D:\\ws\\a.java") == "D:\\ws\\a.java"
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows path case folding")
+def test_within_ignores_case_and_separators():
+    assert _within("D:\\WS\\A\\b.java", "d:/ws/a")
+    assert not _within("D:\\WS2\\a.java", "D:\\WS")
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows extended path prefix")
+def test_ensure_under_accepts_resolved_extended_path(tmp_path, monkeypatch):
+    root = tmp_path / "ws"
+    root.mkdir()
+    real_resolve = Path.resolve
+
+    def fake_resolve(self, *args, **kwargs):
+        resolved = real_resolve(self, *args, **kwargs)
+        if self.name == "a.java":
+            return Path("\\\\?\\" + str(resolved))
+        return resolved
+
+    monkeypatch.setattr(Path, "resolve", fake_resolve)
+    assert ensure_under(root, "a.java") == root / "a.java"
 
 
 @pytest.mark.parametrize("bad", ["../escape.txt", "/abs/path.txt", "artifacts/../../escape"])

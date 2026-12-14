@@ -41,16 +41,39 @@ def safe_name(name: str) -> str:
     return out or "sample"
 
 
+_EXTENDED_PREFIX = "\\\\?\\"
+_EXTENDED_UNC_PREFIX = "\\\\?\\UNC\\"
+
+
+def _plain_path(path: str) -> str:
+    """Drop the Windows extended-length prefix that ``Path.resolve`` can return."""
+    if path.startswith(_EXTENDED_UNC_PREFIX):
+        return "\\\\" + path[len(_EXTENDED_UNC_PREFIX) :]
+    if path.startswith(_EXTENDED_PREFIX):
+        return path[len(_EXTENDED_PREFIX) :]
+    return path
+
+
+def _within(child: str, parent: str) -> bool:
+    """Containment check that ignores case and separator differences."""
+    child_n = os.path.normcase(os.path.normpath(child))
+    parent_n = os.path.normcase(os.path.normpath(parent))
+    try:
+        return os.path.commonpath([child_n, parent_n]) == parent_n
+    except ValueError:
+        return False
+
+
 def ensure_under(root: str | Path, path: str | Path) -> Path:
     """Resolve ``path`` and require it to live inside ``root``."""
     root_p = Path(root).resolve()
     target = Path(path)
     if not target.is_absolute():
         target = root_p / target
-    resolved = target.resolve()
-    if not resolved.is_relative_to(root_p):
+    resolved = _plain_path(str(target.resolve()))
+    if not _within(resolved, _plain_path(str(root_p))):
         raise XaError(f"path outside workspace: {path}", code="path.escape")
-    return resolved
+    return Path(resolved)
 
 
 def now_iso() -> str:
