@@ -46,12 +46,13 @@ overrides it.
 - Reply order: mechanism -> evidence -> limits. Never open with a tool log.
 
 Rules:
-- Emulation goes through `xa_emu` only, and `xa-emu` is x86-64 (PE32+ / BITS64). For a
-  function inside the active PE pass `mode="pe"` with `start=<va>`; `mode="code"` is for
-  raw bytes or devirt output. On PE32/ARM64 it cannot run (`emu.arch`): record NOT_RUN,
-  and if an external emulator (Unicorn, Qiling) was used, its result is out-of-band
-  evidence, never an `xa-emu` result. (`unthemidator` embeds Unicorn, but that is
-  unpacking, not emulation.)
+- Emulation goes through `xa_emu` only. engine=auto sends PE32 and `--bits 32` raw code to
+  the in-process unicorn backend, keeps xa-emu for x86-64, and retries with unicorn when
+  xa-emu reports `unsupported`. For a function inside the active PE pass `mode="pe"` with
+  `start=<va>`; `mode="code"` is for raw bytes or devirt output. ARM64 / non-x86 is still
+  NOT_RUN; external emulator results are out-of-band. Stage `data.engine` names the backend
+  that actually ran and `data.fallback_from` the retry source. (`unthemidator` embeds
+  Unicorn, but that is unpacking, not emulation.)
 - `xa_pipeline` returns `stopped_at`: `wrong_profile` and `needs_human` are valid outcomes,
   not errors. A stage that cannot run is recorded as NOT_RUN; never report it as a pass.
 - Gates: `xa_fd` dispatches by arch — x86-64 PE/ELF uses fast-decomp (resident session),
@@ -269,14 +270,21 @@ def xa_devirt(ws_path: str, action: str = "scan", params: dict | None = None) ->
 @mcp.tool()
 @tool_safe
 def xa_emu(ws_path: str, action: str = "run", params: dict | None = None) -> dict:
-    """Bounded x86-64 emulation of the active PE (mode=pe) or raw code (mode=code); action=run|diff."""
+    """Controlled x86 emulation of the active PE (mode=pe) or raw code (mode=code); action=run|diff.
+
+    engine=auto sends PE32 to unicorn, keeps xa-emu for x86-64, and retries with
+    unicorn when xa-emu reports an unsupported instruction.
+    """
     ws = _ws(ws_path)
-    emulate.check_available(toolchain())
     params = dict(params or {})
-    if params.get("mode") == "code" and params.get("stack") and params.get("regs"):
+    mode = params.get("mode", "pe")
+    engine = params.get("engine", "auto")
+    tc = toolchain()
+    emulate.check_available(tc, engine=engine, mode=mode)
+    if mode == "code" and params.get("stack") and params.get("regs"):
         raise XaError("stack and regs.rsp are mutually exclusive", code="bad-param")
     first = {
-        "mode": params.get("mode", "pe"),
+        "mode": mode,
         "code": params.get("code"),
         "base": params.get("base"),
         "start": params.get("start"),
@@ -292,15 +300,22 @@ def xa_emu(ws_path: str, action: str = "run", params: dict | None = None) -> dic
         "watch_regs": params.get("watch_regs") or None,
         "reads": bool(params.get("reads", False)),
         "writes": bool(params.get("writes", False)),
-        "toolchain": toolchain(),
+        "engine": engine,
+        "bits": params.get("bits"),
     }
     if action == "run":
-        result = emulate.run(ws, **first)
+        result = emulate.run(ws, toolchain=tc, **first)
     elif action == "diff":
         second = dict(first)
         if params.get("diff_until") is not None:
             second["until"] = params["diff_until"]
-        result = emulate.diff(ws, first, second, compare_stack=bool(params.get("compare_stack", False)))
+        result = emulate.diff(
+            ws,
+            first,
+            second,
+            compare_stack=bool(params.get("compare_stack", False)),
+            toolchain=tc,
+        )
     else:
         raise XaError(f"unknown emu action {action!r} (run|diff)", code="bad-param")
     return {"ok": result.get("ok", False), "ws": str(ws.root), **result}

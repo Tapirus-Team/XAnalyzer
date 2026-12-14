@@ -8,10 +8,13 @@ import pytest
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 NEEDED = (
     "mov_rax_42.bin",
+    "mov_eax_42.bin",
+    "mov_eax_42_sse.bin",
     "ud2.bin",
     "pe-gnu-marker.exe",
     "fake_pe_vmp0.exe",
     "fake_pe_tvm0.exe",
+    "pe32-synthetic.exe",
 )
 
 

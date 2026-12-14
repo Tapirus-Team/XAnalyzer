@@ -6,6 +6,7 @@ Run directly: ``python tests/make_fixtures.py``.
 from __future__ import annotations
 
 import shutil
+import struct
 import sys
 from pathlib import Path
 
@@ -14,20 +15,72 @@ REPO = Path(__file__).resolve().parents[1]
 PE_GNU = REPO / "3rdparty" / "fast-decomp" / "crates" / "fd-image" / "tests" / "fixtures" / "pe-gnu.exe"
 
 MOV_RAX_42 = bytes.fromhex("48C7C02A000000C3")
+MOV_EAX_42 = bytes.fromhex("B82A000000C3")
 UD2 = bytes.fromhex("0F0B")
 # mov rax, 0x2a; push rax; pop rax; ret  (reads and writes memory)
 PUSH_POP_RAX = bytes.fromhex("48C7C02A0000005058C3")
 # xor rax, rax; ret  (sets ZF, clears CF)
 XOR_RAX = bytes.fromhex("4831C0C3")
+# movups xmm0, xmm0; mov eax, 42; ret  (SSE op that xa-emu reports unsupported)
+SSE_MOV_EAX_42 = bytes.fromhex("0F10C0B82A000000C3")
 MARKER = b"XA_UNIQUE_MARKER_7f3c9a1e"
+
+
+def build_pe32() -> bytes:
+    """Minimal PE32 whose entry calls an imported stub, then returns 0x2a."""
+    buf = bytearray(0x600)
+    buf[0:2] = b"MZ"
+    struct.pack_into("<I", buf, 0x3C, 0x40)
+    buf[0x40:0x44] = b"PE\0\0"
+    buf[0x44:0x58] = struct.pack("<HHIIIHH", 0x14C, 2, 0, 0, 0, 0xE0, 0x0102)
+    oh = bytearray(0xE0)
+    struct.pack_into("<H", oh, 0x00, 0x10B)
+    oh[0x02], oh[0x03] = 6, 0
+    struct.pack_into("<I", oh, 0x04, 0x200)  # SizeOfCode
+    struct.pack_into("<I", oh, 0x08, 0x200)  # SizeOfInitializedData
+    struct.pack_into("<I", oh, 0x10, 0x1000)  # AddressOfEntryPoint
+    struct.pack_into("<I", oh, 0x14, 0x1000)  # BaseOfCode
+    struct.pack_into("<I", oh, 0x18, 0x2000)  # BaseOfData
+    struct.pack_into("<I", oh, 0x1C, 0x400000)  # ImageBase
+    struct.pack_into("<I", oh, 0x20, 0x1000)  # SectionAlignment
+    struct.pack_into("<I", oh, 0x24, 0x200)  # FileAlignment
+    struct.pack_into("<HHHHHH", oh, 0x28, 6, 0, 0, 0, 6, 0)
+    struct.pack_into("<I", oh, 0x38, 0x3000)  # SizeOfImage
+    struct.pack_into("<I", oh, 0x3C, 0x200)  # SizeOfHeaders
+    struct.pack_into("<H", oh, 0x44, 3)  # Subsystem
+    struct.pack_into("<I", oh, 0x48, 0x100000)
+    struct.pack_into("<I", oh, 0x4C, 0x1000)
+    struct.pack_into("<I", oh, 0x50, 0x100000)
+    struct.pack_into("<I", oh, 0x54, 0x1000)
+    struct.pack_into("<I", oh, 0x5C, 16)  # NumberOfRvaAndSizes
+    struct.pack_into("<II", oh, 0x60 + 8, 0x2000, 0x28)  # import directory
+    buf[0x58:0x58 + 0xE0] = oh
+    sections = 0x58 + 0xE0
+    buf[sections:sections + 40] = struct.pack(
+        "<8sIIIIIIHHI", b".text\0\0\0", 0x200, 0x1000, 0x200, 0x200, 0, 0, 0, 0, 0x60000020
+    )
+    buf[sections + 40:sections + 80] = struct.pack(
+        "<8sIIIIIIHHI", b".idata\0\0", 0x200, 0x2000, 0x200, 0x400, 0, 0, 0, 0, 0xC0000040
+    )
+    # call [0x402050] (the IAT slot); mov eax, 0x2a; ret
+    buf[0x200:0x200 + 12] = bytes.fromhex("FF1550204000B82A000000C3")
+    struct.pack_into("<IIIII", buf, 0x400, 0x2040, 0, 0, 0x2060, 0x2050)
+    struct.pack_into("<II", buf, 0x400 + 0x40, 0x2070, 0)
+    struct.pack_into("<II", buf, 0x400 + 0x50, 0x2070, 0)
+    buf[0x460:0x46A] = b"NTDLL.dll\0"
+    buf[0x470:0x479] = b"\0\0NtClose\0"
+    return bytes(buf)
 
 
 def main() -> int:
     FIXTURES.mkdir(parents=True, exist_ok=True)
     (FIXTURES / "mov_rax_42.bin").write_bytes(MOV_RAX_42)
+    (FIXTURES / "mov_eax_42.bin").write_bytes(MOV_EAX_42)
     (FIXTURES / "ud2.bin").write_bytes(UD2)
     (FIXTURES / "push_pop_rax.bin").write_bytes(PUSH_POP_RAX)
     (FIXTURES / "xor_rax.bin").write_bytes(XOR_RAX)
+    (FIXTURES / "mov_eax_42_sse.bin").write_bytes(SSE_MOV_EAX_42)
+    (FIXTURES / "pe32-synthetic.exe").write_bytes(build_pe32())
 
     if not PE_GNU.is_file():
         print(f"missing upstream fixture: {PE_GNU}", file=sys.stderr)

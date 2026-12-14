@@ -1,8 +1,10 @@
-"""xa-emu wrapper: controlled emulation, trace/dump collection, diff."""
+"""Controlled emulation: xa-emu and unicorn backends, trace/dump collection, diff."""
 
 from __future__ import annotations
 
+import importlib.util
 import json
+import shutil
 import time
 from datetime import datetime
 from pathlib import Path
@@ -15,6 +17,7 @@ from .util import run_process, safe_name, sha256_file, write_json
 from .workspace import Workspace
 
 EXIT_OK = 0
+ENGINES = ("auto", "xa-emu", "unicorn")
 PARTIAL_REASONS = {"limit", "timeout", "requested", "halted"}
 FAILED_REASONS = {"unsupported", "invalid", "syscall", "interrupt", "error"}
 STACK_DUMP_NAME = "memory.bin"
@@ -104,39 +107,111 @@ def run(
     watch_regs: list[str] | None = None,
     reads: bool = False,
     writes: bool = False,
+    engine: str = "auto",
+    bits: int | None = None,
     toolchain: Toolchain | None = None,
     record: bool = True,
 ) -> dict:
-    """Run one emulation inside the workspace and record ``emu:run``."""
+    """Run one emulation inside the workspace and record ``emu:run``.
+
+    ``engine=auto`` sends PE32 and 32-bit raw code to Unicorn, keeps xa-emu for
+    x86-64, and retries with Unicorn when xa-emu reports an unsupported
+    instruction.
+    """
     started = time.monotonic()
     tc = toolchain or Toolchain(Settings.load())
+    tc.probe()
+    if engine not in ENGINES:
+        raise XaError(f"unknown emulation engine: {engine!r}", code="bad-param")
+    if bits not in (None, 32, 64):
+        raise XaError(f"unsupported bitness: {bits}", code="bad-param")
+    params = {
+        "mode": mode,
+        "code": code,
+        "base": base,
+        "start": start,
+        "until": until,
+        "args": args or [],
+        "regs": regs,
+        "max_steps": max_steps,
+        "timeout_ms": timeout_ms,
+        "stack": stack,
+        "trace": trace,
+        "dump": dump,
+        "watch_writes": watch_writes,
+        "watch_regs": watch_regs,
+        "reads": reads,
+        "writes": writes,
+        "bits": bits,
+    }
+    chosen = _pick_engine(ws, tc, engine=engine, mode=mode, bits=bits)
+    fallback_from: str | None = None
+    if chosen == "xa-emu":
+        try:
+            candidate = _xaemu_execute(ws, tc, params)
+        except GateError as exc:
+            if engine == "auto" and _unicorn_ready(ws, mode, bits):
+                candidate = _unicorn_execute(ws, params)
+                fallback_from = f"xa-emu:{exc.code}"
+            else:
+                raise
+        except ToolError as exc:
+            if engine == "auto" and _unicorn_ready(ws, mode, bits):
+                candidate = _unicorn_execute(ws, params)
+                fallback_from = f"xa-emu:{exc.code}"
+            else:
+                raise
+        else:
+            if (
+                engine == "auto"
+                and candidate["payload"].get("stop_reason") == "unsupported"
+                and _unicorn_ready(ws, mode, bits)
+            ):
+                _drop_candidate(ws, candidate)
+                candidate = _unicorn_execute(ws, params)
+                fallback_from = "xa-emu:unsupported"
+    else:
+        candidate = _unicorn_execute(ws, params)
+    engine_used = "unicorn" if candidate["tool"] == "unicorn" else chosen
+    return _record_candidate(
+        ws,
+        candidate,
+        started,
+        engine=engine_used,
+        fallback_from=fallback_from,
+        record=record,
+    )
+
+
+def _xaemu_execute(ws: Workspace, tc: Toolchain, params: dict) -> dict:
     exe = exe_path(tc)
+    mode = params["mode"]
     run_id = _next_run_id(ws)
     out_dir = ws.artifact_path(f"artifacts/emu/{run_id}")
-    trace_path = out_dir / "trace.jsonl" if trace else None
-    dump_path = out_dir / STACK_DUMP_NAME if dump else None
-    reads_path = out_dir / "reads.jsonl" if reads else None
-    writes_path = out_dir / "writes.jsonl" if writes else None
+    trace_path = out_dir / "trace.jsonl" if params["trace"] else None
+    dump_path = out_dir / STACK_DUMP_NAME if params["dump"] else None
+    reads_path = out_dir / "reads.jsonl" if params["reads"] else None
+    writes_path = out_dir / "writes.jsonl" if params["writes"] else None
     image = ws.active_sample_path() if mode == "pe" else None
     # cwd is the workspace, so a bare --code path would resolve there
-    code_path = str(Path(code).expanduser().resolve()) if code is not None else None
+    code_path = str(Path(params["code"]).expanduser().resolve()) if params["code"] is not None else None
     argv = build_argv(
         exe,
         mode=mode,
         image=image,
         code=code_path,
-        base=base,
-        start=start,
-        until=until,
-        args=args or [],
-        regs=regs,
-        max_steps=max_steps,
-        timeout_ms=timeout_ms,
-        stack=stack,
+        base=params["base"],
+        start=params["start"],
+        until=params["until"],
+        args=params["args"],
+        regs=params["regs"],
+        max_steps=params["max_steps"],
+        timeout_ms=params["timeout_ms"],
+        stack=params["stack"],
         trace=trace_path,
         dump=dump_path,
-        watch_writes=watch_writes,
-        watch_regs=watch_regs,
+        watch_writes=params["watch_writes"],
+        watch_regs=params["watch_regs"],
         reads=reads_path,
         writes=writes_path,
     )
@@ -149,20 +224,133 @@ def run(
             "argv": argv,
             "exit_code": run.exit_code,
             "duration_ms": run.duration_ms,
+            "target": str(image or params["code"]),
+            "result": payload,
+        },
+    )
+    return {
+        "payload": payload,
+        "argv": argv,
+        "exit_code": run.exit_code,
+        "artifacts": _candidate_artifacts(ws, result_rel, trace_path, dump_path, reads_path, writes_path),
+        "run_id": run_id,
+        "result_rel": result_rel,
+        "tool": "xa-emu",
+        "tool_version": __version__,
+        "bits": None,
+    }
+
+
+def _unicorn_execute(ws: Workspace, params: dict) -> dict:
+    from . import unicorn_engine
+
+    mode = params["mode"]
+    run_id = _next_run_id(ws)
+    out_dir = ws.artifact_path(f"artifacts/emu/{run_id}")
+    trace_path = out_dir / "trace.jsonl" if params["trace"] else None
+    dump_path = out_dir / STACK_DUMP_NAME if params["dump"] else None
+    reads_path = out_dir / "reads.jsonl" if params["reads"] else None
+    writes_path = out_dir / "writes.jsonl" if params["writes"] else None
+    image = ws.active_sample_path() if mode == "pe" else None
+    code = None if params["code"] is None else str(Path(params["code"]).expanduser().resolve())
+    bits = params["bits"] if params["bits"] is not None else (None if mode == "pe" else 64)
+    started = time.monotonic()
+    payload = unicorn_engine.run(
+        mode=mode,
+        code=code,
+        image=image,
+        base=params["base"],
+        bits=bits,
+        start=params["start"],
+        until=params["until"],
+        args=params["args"],
+        regs=params["regs"],
+        max_steps=params["max_steps"],
+        timeout_ms=params["timeout_ms"],
+        stack=params["stack"],
+        trace_path=trace_path,
+        dump_path=dump_path,
+        watch_writes=params["watch_writes"],
+        watch_regs=params["watch_regs"],
+        reads_path=reads_path,
+        writes_path=writes_path,
+    )
+    duration_ms = int((time.monotonic() - started) * 1000)
+    bits = payload.get("bits", bits)
+    stop_reason = payload.get("stop_reason")
+    exit_code = 0 if stop_reason == "exit" else 3 if stop_reason in ("invalid", "unsupported") else 1
+    argv = _unicorn_argv(mode=mode, image=image, code=code, bits=bits, params=params)
+    result_rel = f"artifacts/emu/{run_id}/result.json"
+    write_json(
+        ws.artifact_path(result_rel),
+        {
+            "argv": argv,
+            "exit_code": exit_code,
+            "duration_ms": duration_ms,
             "target": str(image or code),
             "result": payload,
         },
     )
-    artifacts = [result_rel]
-    if trace_path is not None and trace_path.is_file():
-        artifacts.append(_rel(ws, trace_path))
-    if dump_path is not None and dump_path.is_file():
-        artifacts.append(_rel(ws, dump_path))
-    if reads_path is not None and reads_path.is_file():
-        artifacts.append(_rel(ws, reads_path))
-    if writes_path is not None and writes_path.is_file():
-        artifacts.append(_rel(ws, writes_path))
+    import unicorn
 
+    return {
+        "payload": payload,
+        "argv": argv,
+        "exit_code": exit_code,
+        "artifacts": _candidate_artifacts(ws, result_rel, trace_path, dump_path, reads_path, writes_path),
+        "run_id": run_id,
+        "result_rel": result_rel,
+        "tool": "unicorn",
+        "tool_version": getattr(unicorn, "__version__", "unknown"),
+        "bits": bits,
+    }
+
+
+def _unicorn_argv(*, mode: str, image, code, bits, params: dict) -> list[str]:
+    argv = ["unicorn", "run", "--mode", mode]
+    if mode == "pe":
+        argv += ["--image", str(image)]
+    else:
+        argv += ["--code", str(code), "--base", hex(int(params["base"] or 0))]
+    if bits is not None:
+        argv += ["--bits", str(bits)]
+    if params["start"] is not None:
+        argv += ["--start", hex(int(params["start"]))]
+    if params["until"] is not None:
+        argv += ["--until", hex(int(params["until"]))]
+    if params["max_steps"] is not None:
+        argv += ["--max-steps", str(int(params["max_steps"]))]
+    if params["timeout_ms"] is not None:
+        argv += ["--timeout-ms", str(int(params["timeout_ms"]))]
+    return argv
+
+
+def _candidate_artifacts(
+    ws: Workspace,
+    result_rel: str,
+    trace_path: Path | None,
+    dump_path: Path | None,
+    reads_path: Path | None,
+    writes_path: Path | None,
+) -> list[str]:
+    artifacts = [result_rel]
+    for path in (trace_path, dump_path, reads_path, writes_path):
+        if path is not None and path.is_file():
+            artifacts.append(_rel(ws, path))
+    return artifacts
+
+
+def _record_candidate(
+    ws: Workspace,
+    candidate: dict,
+    started: float,
+    *,
+    engine: str,
+    fallback_from: str | None,
+    record: bool,
+) -> dict:
+    payload = candidate["payload"]
+    mode = payload.get("mode") or "pe"
     stop_reason = payload.get("stop_reason") or "error"
     if stop_reason == "exit" and payload.get("ok"):
         status, gate = "ok", "pass"
@@ -172,42 +360,133 @@ def run(
         status, gate = "failed", "fail"
     error = payload.get("error")
     detail = _detail(payload, stop_reason)
+    summary = (
+        f"{engine} {mode} emulation stopped: {stop_reason} after {payload.get('steps')} steps"
+        + (f", ret={payload.get('return_value')}" if payload.get("return_value") else "")
+        + ("; imports are emulated stubs" if payload.get("imports_emulated") else "")
+    )
+    if fallback_from:
+        summary += f" (fallback from {fallback_from})"
     entry = {
         "id": STAGE_EMU,
         "status": status,
-        "tool": "xa-emu",
-        "tool_version": __version__,
+        "tool": candidate["tool"],
+        "tool_version": candidate["tool_version"],
         "duration_ms": int((time.monotonic() - started) * 1000),
-        "argv": argv,
-        "exit_code": run.exit_code,
-        "summary": (
-            f"{mode} emulation stopped: {stop_reason} after {payload.get('steps')} steps"
-            + (f", rax={payload.get('return_value')}" if payload.get("return_value") else "")
-            + ("; imports are emulated stubs" if payload.get("imports_emulated") else "")
-        ),
-        "artifacts": artifacts,
+        "argv": candidate["argv"],
+        "exit_code": candidate["exit_code"],
+        "summary": summary,
+        "artifacts": candidate["artifacts"],
         "verification": {"gate": "emu.run", "result": gate, "detail": detail},
         "error": error if status == "failed" else None,
         "data": {
-            "run_id": run_id,
+            "run_id": candidate["run_id"],
             "stop_reason": stop_reason,
             "steps": payload.get("steps"),
             "return_value": payload.get("return_value"),
             "non_deterministic": payload.get("non_deterministic"),
+            "engine": engine,
+            "bits": candidate.get("bits"),
+            "fallback_from": fallback_from,
         },
     }
     stage = ws.record_stage(entry) if record else None
     return {
         "ok": gate == "pass",
-        "run_id": run_id,
+        "run_id": candidate["run_id"],
         "status": status,
         "gate": gate,
         "result": payload,
-        "artifacts": artifacts,
+        "artifacts": candidate["artifacts"],
         "stage": stage,
-        "argv": argv,
-        "exit_code": run.exit_code,
+        "argv": candidate["argv"],
+        "exit_code": candidate["exit_code"],
+        "engine": engine,
+        "fallback_from": fallback_from,
     }
+
+
+def _drop_candidate(ws: Workspace, candidate: dict) -> None:
+    path = ws.artifact_path(f"artifacts/emu/{candidate['run_id']}", mkdir=False)
+    shutil.rmtree(path, ignore_errors=True)
+
+
+def _pick_engine(ws: Workspace, tc: Toolchain, *, engine: str, mode: str, bits: int | None) -> str:
+    if engine == "unicorn":
+        _require_unicorn()
+        return engine
+    if engine == "xa-emu":
+        if mode == "code" and int(bits or 64) == 32:
+            raise GateError(
+                "emu.arch",
+                "xa-emu runs x86-64 code only; use --engine unicorn or --engine auto for --bits 32",
+                result="not_run",
+                code="emu.arch",
+            )
+        return engine
+    if mode == "code":
+        bitness = int(bits or 64)
+        if bitness == 32:
+            if not _unicorn_available():
+                raise GateError(
+                    "emu.unicorn_missing",
+                    "32-bit code needs the unicorn backend, but unicorn is not installed",
+                    result="not_run",
+                    code="emu.unicorn_missing",
+                )
+            return "unicorn"
+        return "xa-emu" if _xaemu_ready(tc) else "unicorn"
+    if mode != "pe":
+        return "xa-emu"
+    image_bits = _pe_target(ws)
+    if image_bits == 32:
+        _require_unicorn()
+        return "unicorn"
+    if image_bits == 64 and not tc.features.get("emu_pe") and _unicorn_available():
+        return "unicorn"
+    if image_bits is None and _unicorn_available():
+        # non-x86 PE: unicorn rejects the machine with a clean emu.arch NOT_RUN
+        return "unicorn"
+    return "xa-emu"
+
+
+def _xaemu_ready(tc: Toolchain) -> bool:
+    tool = tc.tools.get("xa-emu")
+    return bool(tool is not None and tool.status == "ok")
+
+
+def _unicorn_available() -> bool:
+    return importlib.util.find_spec("unicorn") is not None
+
+
+def _unicorn_ready(ws: Workspace, mode: str, bits: int | None) -> bool:
+    if not _unicorn_available():
+        return False
+    if mode == "code":
+        return bits in (None, 32, 64)
+    if mode == "pe":
+        return _pe_target(ws) in (32, 64)
+    return False
+
+
+def _pe_target(ws: Workspace) -> int | None:
+    """Bitness of the active x86 PE, or None when it is not one."""
+    try:
+        import lief
+
+        image = ws.active_sample_path()
+        binary = lief.parse(str(image))
+        if binary is None:
+            return None
+        magic = binary.optional_header.magic
+        machine = binary.header.machine
+        if magic == lief.PE.PE_TYPE.PE32 and machine == lief.PE.Header.MACHINE_TYPES.I386:
+            return 32
+        if magic == lief.PE.PE_TYPE.PE32_PLUS and machine == lief.PE.Header.MACHINE_TYPES.AMD64:
+            return 64
+    except Exception:
+        return None
+    return None
 
 
 def diff(
@@ -221,8 +500,14 @@ def diff(
     """Run two configurations and compare the return value (and optionally the stack)."""
     started = time.monotonic()
     tc = toolchain or Toolchain(Settings.load())
-    left = run(ws, toolchain=tc, record=False, dump=compare_stack, **first)
-    right = run(ws, toolchain=tc, record=False, dump=compare_stack, **second)
+    left = run(
+        ws,
+        **{**first, "toolchain": tc, "record": False, "dump": compare_stack or bool(first.get("dump"))},
+    )
+    right = run(
+        ws,
+        **{**second, "toolchain": tc, "record": False, "dump": compare_stack or bool(second.get("dump"))},
+    )
     differences = []
     for key in ("ok", "stop_reason", "return_value"):
         if left["result"].get(key) != right["result"].get(key):
@@ -275,7 +560,7 @@ def diff(
         {
             "id": STAGE_EMU,
             "status": status,
-            "tool": "xa-emu",
+            "tool": "emu",
             "tool_version": __version__,
             "duration_ms": int((time.monotonic() - started) * 1000),
             "argv": ["emu", "diff"],
@@ -292,7 +577,13 @@ def diff(
                 or ("" if both_exit else "both runs must stop with exit to compare"),
             },
             "error": None if matches else {"message": "; ".join(differences), "code": "emu.diff"},
-            "data": {"compare_stack": compare_stack, "a": left["run_id"], "b": right["run_id"]},
+            "data": {
+                "compare_stack": compare_stack,
+                "a": left["run_id"],
+                "b": right["run_id"],
+                "a_engine": left.get("engine"),
+                "b_engine": right.get("engine"),
+            },
         }
     )
     return payload
@@ -358,13 +649,53 @@ def _detail(payload: dict, stop_reason: str) -> str:
     return f"stopped with {stop_reason}"
 
 
-def check_available(toolchain: Toolchain) -> None:
-    """Raise when PE emulation is unavailable (code-only build)."""
+def check_available(toolchain: Toolchain, *, engine: str = "auto", mode: str = "pe") -> None:
+    """Raise when the requested emulation backend cannot run."""
     toolchain.probe()
-    if not toolchain.features.get("emu_pe"):
+    if engine == "unicorn":
+        _require_unicorn()
+        return
+    if engine == "xa-emu":
+        _require_xaemu(toolchain, mode)
+        return
+    if mode == "pe":
+        if toolchain.features.get("emu_pe") or _unicorn_available():
+            return
+        _require_xaemu(toolchain, mode)
+        return
+    if _xaemu_ready(toolchain) or _unicorn_available():
+        return
+    raise GateError(
+        "emu.unavailable",
+        "neither xa-emu nor unicorn is available",
+        result="not_run",
+        code="emu.unavailable",
+    )
+
+
+def _require_xaemu(toolchain: Toolchain, mode: str) -> None:
+    if mode == "pe" and not toolchain.features.get("emu_pe"):
         raise GateError(
             "emu.pe_unavailable",
             "xa-emu was built without PE support (code-only)",
             result="not_run",
             code="emu.pe_unavailable",
+        )
+    tool = toolchain.tools.get("xa-emu")
+    if tool is None or tool.status != "ok":
+        raise GateError(
+            "emu.unavailable",
+            "xa-emu is not available",
+            result="not_run",
+            code="emu.unavailable",
+        )
+
+
+def _require_unicorn() -> None:
+    if not _unicorn_available():
+        raise GateError(
+            "emu.unicorn_missing",
+            "unicorn is not installed; install it with `uv sync` or `pip install unicorn`",
+            result="not_run",
+            code="emu.unicorn_missing",
         )

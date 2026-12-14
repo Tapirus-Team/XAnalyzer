@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import platform
 from dataclasses import dataclass, field
@@ -24,7 +25,7 @@ _PROBES: list[tuple[str, str, bool, list[str] | None]] = [
     ("unthemidator", "unthemidator", False, ["--help"]),
 ]
 
-PYTHON_DEPS = ("lief", "capstone", "mcp", "yara_x")
+PYTHON_DEPS = ("lief", "capstone", "mcp", "yara_x", "unicorn")
 
 
 @dataclass
@@ -195,9 +196,11 @@ class Toolchain:
         emu_pe = False
         if self.tools["xa-emu"].status == "ok" and self.tools["xa-emu"].path:
             emu_pe = bool(self._emu_capabilities().get("pe"))
+
         return {
             "native_decompile": self.tools["fast-decomp"].status == "ok",
             "emu_pe": emu_pe,
+            "emu_unicorn": importlib.util.find_spec("unicorn") is not None,
             "pe_unpack_vmp": self.tools["vmp-unpack"].status == "ok"
             and (vmp_catalog / "catalog.json").is_file()
             and (vmp_catalog / "ntdll.dll").is_file(),

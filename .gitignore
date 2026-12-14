@@ -10,11 +10,14 @@ build/
 target/
 dist/
 tests/fixtures/mov_rax_42.bin
+tests/fixtures/mov_eax_42.bin
+tests/fixtures/mov_eax_42_sse.bin
 tests/fixtures/ud2.bin
 tests/fixtures/push_pop_rax.bin
 tests/fixtures/xor_rax.bin
 tests/fixtures/pe-gnu-marker.exe
 tests/fixtures/fake_pe_*.exe
+tests/fixtures/pe32-synthetic.exe
 3rdparty/
 tools/ghidra/
 tools/jdk/

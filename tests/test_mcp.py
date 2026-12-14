@@ -79,6 +79,7 @@ def test_doctor_and_workspace_round_trip(tmp_path):
     assert set(doctor["features"]) == {
         "native_decompile",
         "emu_pe",
+        "emu_unicorn",
         "pe_unpack_vmp",
         "pe_unpack_themida",
         "tvm_devirt",

@@ -89,12 +89,14 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_devirt.set_defaults(func=cmd_devirt)
 
-    p_emu = sub.add_parser("emu", help="controlled x86-64 emulation (xa-emu)")
+    p_emu = sub.add_parser("emu", help="controlled x86 emulation (xa-emu | unicorn)")
     _ws_flag(p_emu)
     _json_flag(p_emu)
     p_emu.add_argument("action", choices=["run", "diff"])
     p_emu.add_argument("--mode", choices=["pe", "code"], default="pe")
-    p_emu.add_argument("--code", help="raw x86-64 bytes file (mode=code)")
+    p_emu.add_argument("--engine", choices=["auto", "xa-emu", "unicorn"], default="auto")
+    p_emu.add_argument("--bits", type=int, choices=[32, 64], help="raw code bitness (mode=code; default 64)")
+    p_emu.add_argument("--code", help="raw x86 bytes file (mode=code)")
     p_emu.add_argument("--base", type=_int, help="code load address (mode=code)")
     p_emu.add_argument("--start", type=_int)
     p_emu.add_argument("--until", type=_int)
@@ -369,6 +371,8 @@ def cmd_emu(args: argparse.Namespace) -> int:
         "watch_regs": [item.strip() for item in (args.watch_regs or "").split(",") if item.strip()],
         "reads": args.reads,
         "writes": args.writes,
+        "engine": args.engine,
+        "bits": args.bits,
     }
     if args.mode == "code" and args.stack and args.reg:
         raise XaError("--stack and --reg rsp=... are mutually exclusive", code="cli.args")

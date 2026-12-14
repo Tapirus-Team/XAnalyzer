@@ -485,8 +485,10 @@ def _how_it_works(ws: Workspace, add) -> None:
         "`xa-emu` reports a controlled stop in JSON while still exiting 3."
     )
     add(
-        "- `emulate.py` wraps the Rust `xa-emu` binary; `strings.py`/`triage.py`/`yara_rules.py` are native "
-        "Python. Nothing re-implements a 3rdparty tool in Python."
+        "- `emulate.py` dispatches between the Rust `xa-emu` binary and the in-process "
+        "`unicorn` backend (PE32 and unsupported-instruction fallback); "
+        "`strings.py`/`triage.py`/`yara_rules.py` are native Python. Nothing re-implements "
+        "a 3rdparty tool in Python except the emulation fallback."
     )
     add("")
     add("### 10.4 Data flow and evidence")

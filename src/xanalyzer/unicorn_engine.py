@@ -1,0 +1,580 @@
+"""Unicorn backend for controlled x86 emulation.
+
+Fallback for ``xa-emu``: PE32 samples and instructions the Rust engine refuses as
+unsupported. The payload mirrors xa-emu's RunReport so the stage shape does not
+depend on the engine.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import struct
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import lief
+from unicorn import (
+    UC_ARCH_X86,
+    UC_ERR_FETCH_UNMAPPED,
+    UC_ERR_INSN_INVALID,
+    UC_ERR_READ_UNMAPPED,
+    UC_ERR_WRITE_UNMAPPED,
+    UC_HOOK_CODE,
+    UC_HOOK_INTR,
+    UC_HOOK_MEM_READ,
+    UC_HOOK_MEM_WRITE,
+    UC_MODE_32,
+    UC_MODE_64,
+    UC_PROT_ALL,
+    UC_PROT_READ,
+    UC_PROT_WRITE,
+    Uc,
+    UcError,
+)
+from unicorn import x86_const as x86
+
+from .errors import GateError, XaError
+
+DEFAULT_MAX_STEPS = 1_000_000
+DEFAULT_TIMEOUT_MS = 10_000
+DUMP_LIMIT = 1024 * 1024
+TRACE_LIMIT = 2_000_000
+WRITE_LIMIT = 100_000
+READ_LIMIT = 2_000_000
+READ_CAPTURE = 64
+
+PAGE = 0x1000
+STACK_BASE = 0x6000_0000
+STACK_SIZE = 0x20_0000
+CODE_STACK_BASE = 0x5000_0000
+CODE_STACK_MIN = 0x10000
+STUB_BASE = 0x7FFF_0000
+SENTINEL_32 = 0x7FFF_1000
+SENTINEL_64 = 0x7FF9_0000_1000
+CODE_SENTINEL_32 = 0xDEAD_BEEF
+CODE_SENTINEL_64 = 0xDEAD_BEEF_DEAD_BEEF
+MAX_IMAGE = 0x1000_0000
+MASK32 = 0xFFFF_FFFF
+MASK64 = 0xFFFF_FFFF_FFFF_FFFF
+
+_GPR32 = (
+    ("eax", x86.UC_X86_REG_EAX),
+    ("ebx", x86.UC_X86_REG_EBX),
+    ("ecx", x86.UC_X86_REG_ECX),
+    ("edx", x86.UC_X86_REG_EDX),
+    ("esi", x86.UC_X86_REG_ESI),
+    ("edi", x86.UC_X86_REG_EDI),
+    ("ebp", x86.UC_X86_REG_EBP),
+    ("esp", x86.UC_X86_REG_ESP),
+    ("eip", x86.UC_X86_REG_EIP),
+)
+_GPR64 = (
+    ("rax", x86.UC_X86_REG_RAX),
+    ("rbx", x86.UC_X86_REG_RBX),
+    ("rcx", x86.UC_X86_REG_RCX),
+    ("rdx", x86.UC_X86_REG_RDX),
+    ("rsi", x86.UC_X86_REG_RSI),
+    ("rdi", x86.UC_X86_REG_RDI),
+    ("rbp", x86.UC_X86_REG_RBP),
+    ("rsp", x86.UC_X86_REG_RSP),
+    ("r8", x86.UC_X86_REG_R8),
+    ("r9", x86.UC_X86_REG_R9),
+    ("r10", x86.UC_X86_REG_R10),
+    ("r11", x86.UC_X86_REG_R11),
+    ("r12", x86.UC_X86_REG_R12),
+    ("r13", x86.UC_X86_REG_R13),
+    ("r14", x86.UC_X86_REG_R14),
+    ("r15", x86.UC_X86_REG_R15),
+    ("rip", x86.UC_X86_REG_RIP),
+)
+
+
+def available() -> bool:
+    return importlib.util.find_spec("unicorn") is not None
+
+
+def require_available() -> None:
+    if not available():
+        raise GateError(
+            "emu.unicorn_missing",
+            "unicorn is not installed; install it with `uv sync` or `pip install unicorn`",
+            result="not_run",
+            code="emu.unicorn_missing",
+        )
+
+
+@dataclass
+class _State:
+    bits: int
+    stack_base: int
+    trace_enabled: bool
+    watch_regs: list[str]
+    watch_writes: bool
+    capture_reads: bool
+    steps: int = 0
+    trace: list[dict[str, Any]] = field(default_factory=list)
+    trace_truncated: bool = False
+    writes: list[dict[str, Any]] = field(default_factory=list)
+    reads: list[dict[str, Any]] = field(default_factory=list)
+    interrupted: bool = False
+
+    @property
+    def mask(self) -> int:
+        return MASK32 if self.bits == 32 else MASK64
+
+    @property
+    def ip_reg(self) -> int:
+        return x86.UC_X86_REG_EIP if self.bits == 32 else x86.UC_X86_REG_RIP
+
+    @property
+    def sp_reg(self) -> int:
+        return x86.UC_X86_REG_ESP if self.bits == 32 else x86.UC_X86_REG_RSP
+
+
+def run(
+    *,
+    mode: str,
+    code: str | Path | None,
+    image: str | Path | None,
+    base: int | None,
+    bits: int | None,
+    start: int | None,
+    until: int | None,
+    args: list[int] | None,
+    regs: dict[str, int] | None,
+    max_steps: int | None,
+    timeout_ms: int | None,
+    stack: int | None,
+    trace_path: str | Path | None,
+    dump_path: str | Path | None,
+    watch_writes: bool,
+    watch_regs: list[str] | None,
+    reads_path: str | Path | None,
+    writes_path: str | Path | None,
+) -> dict:
+    """Run one emulation and return a payload shaped like xa-emu's RunReport."""
+    require_available()
+    args = list(args or [])
+    regs = dict(regs or {})
+    watch_regs = list(watch_regs or [])
+    steps_limit = int(max_steps or DEFAULT_MAX_STEPS)
+    timeout = int(timeout_ms or DEFAULT_TIMEOUT_MS)
+    if steps_limit <= 0 or timeout <= 0:
+        raise XaError("max_steps and timeout_ms must be positive", code="bad-param")
+    if len(args) > 16:
+        raise XaError("at most 16 --arg values are supported", code="emu.arg")
+
+    if mode == "pe":
+        if image is None:
+            raise XaError("mode=pe needs an image", code="bad-param")
+        target = Path(image)
+        if target.suffix.lower() == ".sys":
+            raise GateError(
+                "emu.kernel_unsupported",
+                "kernel drivers (.sys) are out of scope; use vmp-unpack/unthemidator plus ida/ghidra/binja",
+                result="not_run",
+                code="emu.kernel_unsupported",
+            )
+        binary = _parse_pe(target)
+        image_bits = _pe_bits(binary)
+        if bits is not None and int(bits) != image_bits:
+            raise GateError(
+                "emu.arch",
+                f"the image is {image_bits}-bit but --bits {bits} was requested",
+                result="not_run",
+                code="emu.arch",
+            )
+        bits = image_bits
+        _validate_watch_regs(watch_regs, bits)
+        try:
+            uc, entry, sentinel = _map_pe(target, binary, bits, stack)
+        except UcError as exc:
+            raise XaError(f"cannot map PE image: {exc}", code="emu.map") from exc
+        if start is not None:
+            image_base = int(binary.optional_header.imagebase)
+            pc = image_base + int(start) if int(start) < image_base else int(start)
+        else:
+            pc = entry
+        if args:
+            _apply_stack_args(uc, bits, args)
+        _apply_regs(uc, bits, regs)
+        stop = int(until) if until is not None else sentinel
+        stack_base = STACK_BASE
+    elif mode == "code":
+        if code is None or base is None:
+            raise XaError("mode=code needs code and base", code="bad-param")
+        if args:
+            raise XaError("code mode takes --reg only, not --arg", code="emu.arg")
+        bits = int(bits or 64)
+        if bits not in (32, 64):
+            raise XaError(f"unsupported code bitness: {bits}", code="bad-param")
+        _validate_watch_regs(watch_regs, bits)
+        try:
+            uc, pc, sentinel = _map_code(Path(code), int(base), bits, stack)
+        except UcError as exc:
+            raise XaError(f"cannot map code: {exc}", code="emu.map") from exc
+        _apply_regs(uc, bits, regs)
+        stop = int(until) if until is not None else sentinel
+        stack_base = CODE_STACK_BASE
+    else:
+        raise XaError(f"unknown emulation mode: {mode!r}", code="bad-param")
+
+    state = _State(
+        bits=bits,
+        stack_base=stack_base,
+        trace_enabled=trace_path is not None,
+        watch_regs=watch_regs,
+        watch_writes=watch_writes or writes_path is not None,
+        capture_reads=reads_path is not None,
+    )
+    _install_hooks(uc, state)
+    started = time.monotonic()
+    error: dict[str, Any] | None = None
+    stop_reason = "error"
+    try:
+        uc.emu_start(pc, stop, timeout * 1000, steps_limit)
+    except UcError as exc:
+        stop_reason, error = _uc_error(exc, _read_reg(uc, state.ip_reg, state.mask))
+    else:
+        elapsed_ms = (time.monotonic() - started) * 1000
+        if state.interrupted:
+            stop_reason = "interrupt"
+        elif _read_reg(uc, state.ip_reg, state.mask) == stop:
+            stop_reason = "exit"
+        elif state.steps >= steps_limit:
+            stop_reason = "limit"
+        elif elapsed_ms >= timeout:
+            stop_reason = "timeout"
+        else:
+            stop_reason = "halted"
+
+    payload: dict[str, Any] = {
+        "ok": stop_reason == "exit",
+        "mode": mode,
+        "image": str(image) if image is not None else None,
+        "code": str(code) if code is not None else None,
+        "start": hex(pc),
+        "until": hex(stop),
+        "stop_reason": stop_reason,
+        "steps": state.steps,
+        "bits": bits,
+        "regs": _collect_regs(uc, state),
+        "return_value": hex(
+            _read_reg(uc, x86.UC_X86_REG_EAX if bits == 32 else x86.UC_X86_REG_RAX, state.mask)
+        ),
+        "trace": str(trace_path) if trace_path is not None else None,
+        "trace_entries": len(state.trace),
+        "trace_truncated": state.trace_truncated,
+        "writes": len(state.writes),
+        "reads": str(reads_path) if reads_path is not None else None,
+        "read_entries": len(state.reads),
+        "dump": str(dump_path) if dump_path is not None else None,
+        "dump_start": None,
+        "imports_emulated": mode == "pe",
+        "non_deterministic": False,
+        "error": error,
+    }
+    if trace_path is not None:
+        _write_jsonl(Path(trace_path), state.trace)
+    if reads_path is not None:
+        _write_jsonl(Path(reads_path), state.reads)
+    if writes_path is not None:
+        _write_jsonl(Path(writes_path), state.writes)
+    if dump_path is not None:
+        payload["dump_start"] = _dump_stack(uc, state, Path(dump_path))
+    return payload
+
+
+def _parse_pe(path: Path) -> Any:
+    try:
+        binary = lief.parse(str(path))
+    except Exception as exc:  # lief raises its own exception types
+        raise XaError(f"cannot parse PE {path}: {exc}", code="emu.parse") from exc
+    if not isinstance(binary, lief.PE.Binary):
+        raise XaError(f"cannot parse PE {path}", code="emu.parse")
+    return binary
+
+
+def _pe_bits(binary: Any) -> int:
+    magic = binary.optional_header.magic
+    if magic == lief.PE.PE_TYPE.PE32_PLUS:
+        return 64
+    if magic == lief.PE.PE_TYPE.PE32:
+        return 32
+    raise GateError("emu.arch", f"unsupported PE magic {magic}", result="not_run", code="emu.arch")
+
+
+def _map_pe(path: Path, binary: Any, bits: int, stack: int | None) -> tuple[Uc, int, int]:
+    expected = lief.PE.Header.MACHINE_TYPES.I386 if bits == 32 else lief.PE.Header.MACHINE_TYPES.AMD64
+    if binary.header.machine != expected:
+        raise GateError(
+            "emu.arch",
+            f"unicorn backend handles x86 only ({bits}-bit); machine is {binary.header.machine}",
+            result="not_run",
+            code="emu.arch",
+        )
+    base = int(binary.optional_header.imagebase)
+    size = int(binary.optional_header.sizeof_image)
+    entry_rva = int(binary.optional_header.addressof_entrypoint)
+    if entry_rva == 0:
+        raise GateError("emu.entry", "image has no entry point", result="not_run", code="emu.entry")
+    if size <= 0 or size > MAX_IMAGE:
+        raise XaError(f"refusing image size {size:#x}", code="emu.image_size")
+    if bits == 32 and base + size > 0x1_0000_0000:
+        raise XaError("image does not fit in 32-bit memory", code="emu.image_size")
+    stack_size = _align(int(stack or STACK_SIZE))
+    if _overlaps(base, _align(size), STACK_BASE, stack_size):
+        raise XaError("image overlaps the emulation stack", code="emu.map")
+
+    data = path.read_bytes()
+    uc = Uc(UC_ARCH_X86, UC_MODE_32 if bits == 32 else UC_MODE_64)
+    uc.reg_write(x86.UC_X86_REG_EFLAGS, 0x202)
+    uc.mem_map(base, _align(size), UC_PROT_ALL)
+    headers = min(int(binary.optional_header.sizeof_headers), len(data), size)
+    if headers:
+        uc.mem_write(base, data[:headers])
+    for section in binary.sections:
+        rva = int(section.virtual_address)
+        raw_ptr = int(section.pointerto_raw_data)
+        raw_size = int(section.sizeof_raw_data)
+        if rva == 0 or raw_ptr == 0 or raw_size == 0 or rva >= size:
+            continue
+        chunk = data[raw_ptr : raw_ptr + min(raw_size, size - rva)]
+        if chunk:
+            uc.mem_write(base + rva, chunk)
+
+    uc.mem_map(STUB_BASE, PAGE, UC_PROT_ALL)
+    uc.mem_write(STUB_BASE, b"\x31\xc0\xc3")  # xor eax, eax; ret
+    sentinel = SENTINEL_32 if bits == 32 else SENTINEL_64
+    uc.mem_map(sentinel, PAGE, UC_PROT_ALL)
+    uc.mem_write(sentinel, b"\xcc")
+
+    _patch_imports(uc, binary, base, size, bits)
+    uc.mem_map(STACK_BASE, stack_size, UC_PROT_READ | UC_PROT_WRITE)
+    sp = STACK_BASE + stack_size - 0x1000
+    uc.mem_write(sp, _pack(sentinel, bits))
+    uc.reg_write(state_sp_reg(bits), sp)
+    return uc, base + entry_rva, sentinel
+
+
+def _map_code(path: Path, base: int, bits: int, stack: int | None) -> tuple[Uc, int, int]:
+    blob = path.read_bytes()
+    if not blob:
+        raise XaError(f"{path} is empty", code="emu.io")
+    if base <= 0 or base % PAGE:
+        raise XaError(f"code base {base:#x} must be page-aligned", code="emu.map")
+    if base + len(blob) > (MASK32 if bits == 32 else MASK64) + 1:
+        raise XaError(f"code does not fit in {bits}-bit memory", code="bad-param")
+    uc = Uc(UC_ARCH_X86, UC_MODE_32 if bits == 32 else UC_MODE_64)
+    uc.reg_write(x86.UC_X86_REG_EFLAGS, 0x202)
+    uc.mem_map(base, _align(len(blob)), UC_PROT_ALL)
+    uc.mem_write(base, blob)
+    size = max(_align(int(stack or CODE_STACK_MIN)), CODE_STACK_MIN)
+    uc.mem_map(CODE_STACK_BASE, size, UC_PROT_READ | UC_PROT_WRITE)
+    sp = CODE_STACK_BASE + size - 0x1000
+    sentinel = CODE_SENTINEL_32 if bits == 32 else CODE_SENTINEL_64
+    uc.mem_write(sp, _pack(sentinel, bits))
+    uc.reg_write(state_sp_reg(bits), sp)
+    return uc, base, sentinel
+
+
+def _patch_imports(uc: Uc, binary: Any, base: int, size: int, bits: int) -> int:
+    patched = 0
+    try:
+        modules = list(binary.imports)
+    except Exception:
+        return 0
+    for module in modules:
+        try:
+            entries = list(module.entries)
+        except Exception:
+            continue
+        for entry in entries:
+            try:
+                rva = int(entry.iat_address)
+            except Exception:
+                continue
+            if rva == 0:
+                continue
+            va = rva if rva >= base else base + rva
+            width = 4 if bits == 32 else 8
+            if not (base <= va + width <= base + size):
+                continue
+            try:
+                uc.mem_write(va, _pack(STUB_BASE, bits))
+            except UcError:
+                continue
+            patched += 1
+    return patched
+
+
+def _apply_stack_args(uc: Uc, bits: int, args: list[int]) -> None:
+    if bits == 32:
+        sp = uc.reg_read(x86.UC_X86_REG_ESP)
+        for value in reversed(args):
+            sp -= 4
+            uc.mem_write(sp, struct.pack("<I", int(value) & MASK32))
+        sp -= 4
+        uc.mem_write(sp, struct.pack("<I", SENTINEL_32))
+        uc.reg_write(x86.UC_X86_REG_ESP, sp)
+        return
+    sp = uc.reg_read(x86.UC_X86_REG_RSP)
+    for index, value in enumerate(args[:4]):
+        uc.reg_write(
+            (x86.UC_X86_REG_RCX, x86.UC_X86_REG_RDX, x86.UC_X86_REG_R8, x86.UC_X86_REG_R9)[index],
+            int(value) & MASK64,
+        )
+    for index, value in enumerate(args[4:]):
+        uc.mem_write(sp + 0x28 + 8 * index, struct.pack("<Q", int(value) & MASK64))
+
+
+def _apply_regs(uc: Uc, bits: int, regs: dict[str, int]) -> None:
+    for name, value in regs.items():
+        register = _register(name, bits)
+        if register is None:
+            raise XaError(f"unknown register {name}", code="emu.arg")
+        uc.reg_write(register, int(value) & (MASK32 if bits == 32 else MASK64))
+
+
+def _validate_watch_regs(names: list[str], bits: int) -> None:
+    for name in names:
+        if _register(name, bits) is None:
+            raise XaError(f"unknown register {name}", code="emu.arg")
+
+
+def _register(name: str, bits: int) -> int | None:
+    text = name.strip().lower()
+    if text == "eflags":
+        return x86.UC_X86_REG_EFLAGS
+    for candidate, register in _GPR32 if bits == 32 else _GPR64:
+        if candidate == text:
+            return register
+    return None
+
+
+def state_sp_reg(bits: int) -> int:
+    return x86.UC_X86_REG_ESP if bits == 32 else x86.UC_X86_REG_RSP
+
+
+def _install_hooks(uc: Uc, state: _State) -> None:
+    uc.hook_add(UC_HOOK_CODE, _on_code, user_data=state)
+    if state.watch_writes:
+        uc.hook_add(UC_HOOK_MEM_WRITE, _on_write, user_data=state)
+    if state.capture_reads:
+        uc.hook_add(UC_HOOK_MEM_READ, _on_read, user_data=state)
+    uc.hook_add(UC_HOOK_INTR, _on_interrupt, user_data=state)
+
+
+def _on_code(uc: Uc, address: int, size: int, state: _State) -> None:
+    state.steps += 1
+    if not state.trace_enabled:
+        return
+    if len(state.trace) >= TRACE_LIMIT:
+        state.trace_truncated = True
+        return
+    try:
+        blob = bytes(uc.mem_read(address, min(int(size), 15)))
+    except UcError:
+        blob = b""
+    entry: dict[str, Any] = {
+        "seq": len(state.trace),
+        "rip" if state.bits == 64 else "eip": hex(address),
+        "len": int(size),
+        "bytes": blob.hex(),
+    }
+    watched: dict[str, str] = {}
+    for name in state.watch_regs:
+        register = _register(name, state.bits)
+        if register is not None:
+            watched[name] = hex(uc.reg_read(register) & state.mask)
+    if watched:
+        entry["regs"] = watched
+    state.trace.append(entry)
+
+
+def _on_write(uc: Uc, access: int, address: int, size: int, value: int, state: _State) -> None:
+    if len(state.writes) >= WRITE_LIMIT:
+        return
+    state.writes.append(
+        {"seq": len(state.writes), "address": hex(address), "size": int(size), "value": int(value)}
+    )
+
+
+def _on_read(uc: Uc, access: int, address: int, size: int, value: int, state: _State) -> None:
+    if len(state.reads) >= READ_LIMIT:
+        return
+    width = min(int(size), READ_CAPTURE)
+    try:
+        blob = bytes(uc.mem_read(address, width))
+    except UcError:
+        blob = b""
+    state.reads.append(
+        {
+            "seq": len(state.reads),
+            "address": hex(address),
+            "size": int(size),
+            "len": len(blob),
+            "value": blob.hex(),
+        }
+    )
+
+
+def _on_interrupt(uc: Uc, number: int, state: _State) -> None:
+    state.interrupted = True
+    uc.emu_stop()
+
+
+def _read_reg(uc: Uc, register: int, mask: int) -> int:
+    return uc.reg_read(register) & mask
+
+
+def _collect_regs(uc: Uc, state: _State) -> dict[str, str]:
+    table = _GPR32 if state.bits == 32 else _GPR64
+    return {name: hex(_read_reg(uc, register, state.mask)) for name, register in table}
+
+
+def _uc_error(exc: UcError, pc: int) -> tuple[str, dict[str, Any]]:
+    errno = getattr(exc, "errno", None)
+    if errno == UC_ERR_INSN_INVALID:
+        reason, code = "invalid", "emu.invalid_instruction"
+    elif errno in (UC_ERR_READ_UNMAPPED, UC_ERR_WRITE_UNMAPPED, UC_ERR_FETCH_UNMAPPED):
+        reason, code = "error", "emu.memory"
+    else:
+        reason, code = "error", "emu.error"
+    return reason, {"code": code, "message": str(exc), "address": hex(pc), "opcode": None}
+
+
+def _dump_stack(uc: Uc, state: _State, path: Path) -> str | None:
+    try:
+        sp = _read_reg(uc, state.sp_reg, state.mask)
+        low = max(state.stack_base, sp - DUMP_LIMIT)
+        if sp < state.stack_base or sp - low > DUMP_LIMIT:
+            low = state.stack_base
+        blob = bytes(uc.mem_read(low, sp - low))
+    except UcError:
+        return None
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(blob)
+    return hex(low)
+
+
+def _write_jsonl(path: Path, entries: list[dict[str, Any]]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", encoding="utf-8") as handle:
+        for entry in entries:
+            handle.write(json.dumps(entry, ensure_ascii=False) + "\n")
+
+
+def _pack(value: int, bits: int) -> bytes:
+    return struct.pack("<I" if bits == 32 else "<Q", value & (MASK32 if bits == 32 else MASK64))
+
+
+def _align(value: int) -> int:
+    return max(PAGE, (int(value) + PAGE - 1) // PAGE * PAGE)
+
+
+def _overlaps(start: int, size: int, other_start: int, other_size: int) -> bool:
+    return start < other_start + other_size and other_start < start + size
