@@ -36,6 +36,8 @@ MCP 等价：`xa_yara_suggest` → `xa_yara_compile` → `xa_yara_scan` → `xa_
 
 - `compile` 失败是硬阻塞：先修规则（常见是非法标识符或非 ASCII），不要跳过。
 - `validate` 通过要求：目标命中 ≥ 1 **且** 基线 0 命中；目标 0 命中不通过，基线命中不通过。
+- `validation.json` 的 `baseline` 必须非空；空 baseline 时 `validate` 仍可能 `pass`，这不代表误报门禁通过，不能写“已验证”。
+- `suggest` 生成的是候选字符串快照；交付前检查唯一性与区分度，用多个干净样本做 baseline。20 条单字符串规则不是家族特征。
 - 规则名必须是 `[A-Za-z_][A-Za-z0-9_]*`，由样本名净化而来（`XA_<stem>_<kind>_<n>`）。
 - 只把 `unique_count == 1` 的候选写进规则；`occurrences > 1` 的候选只能记录为“不唯一”。
 - `yara=false`、没有可用候选或样本/基线缺失时写 `NOT_RUN`；不要用空规则集冒充“无特征”。

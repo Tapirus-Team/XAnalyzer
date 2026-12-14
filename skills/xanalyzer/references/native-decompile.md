@@ -38,6 +38,18 @@ uv run xa fd project_check --ws <ws> --json
 
 MCP 等价：`xa_fd(ws_path, op="decompile", params={"function": "0x140001050"})`；会话按 workspace 缓存，空闲 30 分钟自动关闭。
 
+完整的证据分级、停止条件与跨阶段交接见 `analysis.md`；下面是 native 的快捷回路。
+
+## 从能力到代码（分析回路）
+
+1. 先用 §0 的 imports/string surface 形成候选；它们只说明声明依赖/字面量存在，不是行为结论。
+2. 找函数：`xa fd functions --ws <ws> --param regex=<pattern> --param limit=50 --json`；也支持 `name` / `class` / `source` 过滤。
+3. 找引用：`xa fd xrefs --ws <ws> --param string=<text> --json` 或 `--param global=<addr>`；只查地址时用 `--param address=...`。
+4. 读实现：`decompile`（大函数用 `max_bytes` + `offset` 翻页），必要时 `disasm`。
+5. 走调用链：`callees --param function=<addr> --param depth=2`；反向用 `callers`。`common_refs` 需要 `refs` 列表：MCP 直接传数组，CLI 的 `--param` 只适合标量。数据/分派用 `globals --param name=<pattern>`、`classes --param name=<pattern>`、`vtables --param class=<name>` 定位全局对象与虚表。
+6. 记录：`xa fd annotate --ws <ws> --records notes.jsonl --json` 把命名/注释写回项目，这是可进入 E-xxx 的锚定产物；手动 `decompile` 输出不会自动进 inventory，报告要引用时写明函数地址与伪代码。`notes.jsonl` 每行一条，如 `{"func":"0x140001050","name":"xa_entry"}`。
+7. 结论：导入表只写“声明依赖”；要写“实际调用”必须给出 xref/调用点/函数地址，否则标 `likely` 或 NOT_RUN。
+
 op 白名单：`info/functions/decompile/disasm/xrefs/strings/globals/classes/class/vtables/callers/callees/common_refs/annotate/project_init/project_check/project_status/changes_since/help`。未知参数会被拒绝。
 
 ## 32 位（PE32）走 Ghidra

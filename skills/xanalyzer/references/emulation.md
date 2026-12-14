@@ -18,6 +18,8 @@
 
 `--engine xa-emu|unicorn` 可强制指定；强制 xa-emu 不会回退。结果里的 `data.engine` 是实际执行的后端，`data.fallback_from` 记录回退来源（如 `xa-emu:unsupported`）。ARM64 / 非 x86 不在本工具内，记 NOT_RUN 并交接 ida/ghidra/binja。
 
+实验设计与证据分级见 `analysis.md`；这里只列命令与门禁。
+
 两个后端共有的边界：
 
 - 不是系统模拟器：没有 WinAPI 语义、没有调度、没有真实内存管理；导入调用是合成 stub（返回 0）。PE32 常见 stdcall 按内置参数表用 `ret imm16` 清栈；未列入的 PE32 导入按调用点动态推断：先看返回地址后的显式清栈（`add esp,imm`/`lea esp,[esp+imm]`/`pop reg`）；`pop ebx/esi/edi/ebp` 与 `popad/popal` 视为寄存器/帧恢复，`pop eax/ecx/edx` 在调用前有同寄存器 `push` 时也视为保存/恢复，未配对的 `pop` 才按 4 字节清栈。没有显式清栈时，从调用前执行历史里的 `push`（按实际 ESP 变化）/`sub esp`/`[esp+disp]` 实参槽推 `argc`，按 `ret 0` 或 `ret argc*4` 的效果返回。每个不同的 `(name, argc, source)` 记录一次，写进 `result.inferred_imports` 和 stage `data.inferred_imports`（`argc/cleanup/source/stack_source/confidence/caller_cleanup/stack_argc/saved_regs/esp_*`）。
@@ -46,11 +48,17 @@ uv run xa emu run --ws <ws> --mode pe --max-steps 200000 --json
 uv run xa emu run --ws <ws> --mode pe --engine unicorn --json
 # oracle 对比
 uv run xa emu diff --ws <ws> --mode code --bits 32 --code a.bin --base 0x1000 --diff-until 0x1008 --compare-stack --json
+# VM/数据流实验：跟踪 VM ip/SP 与每条指令的内存读写
+uv run xa emu run --ws <ws> --mode pe --start <OEP> --max-steps 200000 `
+  --watch-regs r9,r10,rbp --reads --writes --json
 ```
 
 MCP 等价：`xa_emu(ws_path, action="run"|"diff", params={"engine": "auto", "bits": 32, ...})`。
 
 读 `result.stop_reason`：`exit`（正常返回）、`invalid`（非法指令，退出码 3）、`limit`（步数上限）、`timeout`、`unsupported`（xa-emu 未实现指令）、`import`（调用点不可读，无法推断导入清栈，退出码 3）、`interrupt`、`error`。未知 PE32 导入默认会被推断并继续，不再因“未知”直接停。
+
+- `--reads` / `--writes` 在 `artifacts/emu/<run-id>/` 写 `reads.jsonl` / `writes.jsonl`：读记录含 `address/size/value`（`value` 是实际字节，`len < size` 表示捕获截断），写记录含 `address/size/value`；超过上限会静默截断（读 2,000,000、写 100,000），不要把截断窗口当全量。
+- `--watch-regs` 每条 trace 带执行前寄存器值，用来定位 VM ip/SP/key；先固定 `--start` 与 `--max-steps`，只改一个变量做对照，`stop_reason != exit` 不能写行为结论。
 
 ## 门禁
 

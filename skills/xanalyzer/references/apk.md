@@ -36,6 +36,13 @@ uv run xa apk getmanifest --ws <ws> --json
 
 MCP 等价：`xa_apk(ws_path, op="recon"|"extract"|"decompile"|..., params={...})`。
 
+## 从 manifest 到代码
+
+完整方法与证据分级见 `analysis.md` §5.5；native `.so` 交接原生工具链。
+
+- `recon` 后先读 `AndroidManifest.xml` 的包名、组件与权限；再用 `liststring --filter` / `findrefs --kind string` 找网络、加密、反射特征，最后 `decompile --prefix` 读入口类。
+- `findrefs` 0 命中不等于未使用（R8/D8 常量内联）；看调用方方法体。
+
 ## 门禁
 
 - YARA / 字符串扫描对象是**提取后的 `classes*.dex`**，不是 APK 容器；`xa yara suggest` 对 APK 用 DEX 守卫（`uint32(0) == 0x0A786564`），`scan_target` 指向提取的 dex；`xa yara validate --sample <dex>`（pipeline 与 MCP 默认已取 dex）。
