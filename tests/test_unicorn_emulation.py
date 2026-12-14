@@ -255,6 +255,30 @@ def test_pe32_unknown_import_tail_call_stops(tmp_path, toolchain):
     assert result["status"] == "failed"
 
 
+def test_pe32_frame_restore_pop_is_not_caller_cleanup(tmp_path, toolchain):
+    result = _run_unknown(tmp_path, toolchain, "pe32-unknown-frame.exe")
+
+    assert result["result"]["stop_reason"] == "exit"
+    assert result["result"]["return_value"] == "0x0"
+    inferred = result["result"]["inferred_imports"][0]
+    assert inferred["argc"] == 1
+    assert inferred["cleanup"] == 4
+    assert inferred["source"] == "pushes"
+    assert inferred["caller_cleanup"] == 0
+
+
+def test_pe32_saved_register_pop_is_not_an_argument(tmp_path, toolchain):
+    result = _run_unknown(tmp_path, toolchain, "pe32-unknown-saved.exe")
+
+    assert result["result"]["stop_reason"] == "exit"
+    assert result["result"]["return_value"] == "0x0"
+    inferred = result["result"]["inferred_imports"][0]
+    assert inferred["argc"] == 1
+    assert inferred["cleanup"] == 4
+    assert inferred["source"] == "pushes"
+    assert inferred["saved_regs"] == ["ecx"]
+
+
 def test_pe32_unknown_import_infers_reserved_slot(tmp_path, toolchain):
     result = _run_unknown(tmp_path, toolchain, "pe32-unknown-slot.exe")
 

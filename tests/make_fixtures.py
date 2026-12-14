@@ -35,6 +35,12 @@ PE32_CDECL_ENTRY = bytes.fromhex("6A00FF155020400083C404B82A000000C3")
 PE32_POP_ENTRY = bytes.fromhex("6A00FF155020400059B82A000000C3")
 # jmp [IAT]: no return address, so the dynamic import resume must refuse
 PE32_TAIL_ENTRY = bytes.fromhex("FF2550204000")
+# push ebp; mov ebp,esp; push 0; call [IAT]; pop ebp; ret
+# pop ebp is a frame restore, not argument cleanup.
+PE32_FRAME_ENTRY = bytes.fromhex("5589E56A00FF15502040005DC3")
+# push ecx; push 0; call [IAT]; pop ecx; ret
+# pop ecx restores the saved register; the callee must still pop one argument.
+PE32_SAVED_ENTRY = bytes.fromhex("516A00FF155020400059C3")
 # mov ebp, esp; call [IAT]; mov eax, esp; sub eax, ebp; mov esp, ebp; ret
 PE32_NOARG_ENTRY = bytes.fromhex("89E5FF155020400089E029E889ECC3")
 # mov ebp, esp; sub esp, 4; mov [esp], 0; call [IAT]; balance; ret
@@ -114,6 +120,12 @@ def main() -> int:
     )
     (FIXTURES / "pe32-unknown-noargs.exe").write_bytes(
         build_pe32(PE32_NOARG_ENTRY, import_name="MysteryApi")
+    )
+    (FIXTURES / "pe32-unknown-frame.exe").write_bytes(
+        build_pe32(PE32_FRAME_ENTRY, import_name="MysteryApi")
+    )
+    (FIXTURES / "pe32-unknown-saved.exe").write_bytes(
+        build_pe32(PE32_SAVED_ENTRY, import_name="MysteryApi")
     )
     (FIXTURES / "pe32-unknown-tail.exe").write_bytes(
         build_pe32(PE32_TAIL_ENTRY, import_name="MysteryApi")

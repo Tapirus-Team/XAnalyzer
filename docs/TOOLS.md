@@ -118,11 +118,12 @@ required：`fast-decomp`、`xa-emu`、`yara-x`、Python 依赖（`lief`、`capst
 
 - 双后端：`xa-emu`（Rust/x86rc-emu，x86-64，整数指令）与 `unicorn`（Python 绑定，x86 32/64，支持 SSE 等）。`xa emu --engine auto|xa-emu|unicorn`：PE32、`--bits 32`、以及 xa-emu 报 `unsupported`/不可用时走 unicorn；其余走 xa-emu。强制 xa-emu 不回退，且 `--bits 32` 直接报 `emu.arch`；stage 的 `data.engine`/`data.fallback_from` 记录实际后端与回退来源。
 - 以下 xa-emu 细节仍适用于默认后端。unicorn 的 PE 映射在 preferred image base，**已知导入**写合成 stub（`xor eax,eax` + `ret`/`ret imm16`），**未知导入**写哨兵并由 code hook 在调用点推断后直接返回调用者（不执行哨兵）：PE32 常见 stdcall API 按内置参数表清栈；**未列入参数表的 PE32 导入按调用点动态推断**，不再直接停下。推断在每次调用时进行：
-  - 调用点之后同一基本块内的显式清栈（`add esp, imm`、`lea esp, [esp+imm]`、`pop*`）视为调用方清栈，按 `ret 0` 效果返回；
+  - 调用点之后同一基本块内的显式清栈（`add esp, imm`、`lea esp, [esp+imm]`、`pop reg`）视为调用方清栈，按 `ret 0` 效果返回；`pop ebx/esi/edi/ebp` 与 `popad/popal` 一律视为寄存器/帧恢复；`pop eax/ecx/edx` 若在调用前有同寄存器 `push` 也视为保存/恢复，其余才计入清栈；
+  - 调用前连续 `push` 中与调用后 `pop` 配对的寄存器同样从 `argc` 中扣除；
   - 否则从执行历史看调用前的栈准备：连续 `push`（按实际 ESP 变化累计）、`sub esp, imm`、以及 `[esp+disp]` 实参槽的最大偏移，得到 `argc`，按 `ret argc*4` 效果清栈；
   - 两侧都拿到时用字节数交叉校验；不一致记 `confidence=medium`。
-  每个不同的 `(name, argc, source)` 记录一次，写进 `result.inferred_imports` 与 stage `data.inferred_imports`（`name/argc/cleanup/source/stack_source/confidence/esp_entry/esp_call/esp_after`），`source` 取 `pushes`/`esp_slots`/`sub_esp`/`caller_cleanup`/`caller_frame`/`none`，`stack_source` 记录调用前栈准备的来源。只有返回地址不可读、调用点不是 `call`（如 tail-call `jmp [IAT]`）时才以 `stop_reason=import`、`emu.import_unknown` 停下。x64 导入由调用方清栈。不处理重定位/TLS；32 位参数按 cdecl 压栈，64 位与 xa-emu 相同；32 位 trace 用 `eip` 字段，64 位用 `rip`。
-  - 限制：清栈发生在更远的块、`sub esp`/`[esp+disp]` 同时用于局部变量、或混淆调用点时，推断可能偏差；以 `source`/`confidence` 和最终 `exit`/ESP 行为为准。
+  每个不同的 `(name, argc, source)` 记录一次，写进 `result.inferred_imports` 与 stage `data.inferred_imports`（`name/argc/cleanup/source/stack_source/confidence/caller_cleanup/stack_argc/saved_regs/esp_*`），`source` 取 `pushes`/`esp_slots`/`sub_esp`/`caller_cleanup`/`caller_frame`/`none`，`stack_source` 记录调用前栈准备的来源，`saved_regs` 记录被配对为保存寄存器的名字。只有返回地址不可读、调用点不是 `call`（如 tail-call `jmp [IAT]`）时才以 `stop_reason=import`、`emu.import_unknown` 停下。x64 导入由调用方清栈。不处理重定位/TLS；32 位参数按 cdecl 压栈，64 位与 xa-emu 相同；32 位 trace 用 `eip` 字段，64 位用 `rip`。
+  - 限制：清栈发生在更远的块、`sub esp`/`[esp+disp]` 同时用于局部变量、`push`/`pop` 配对误判（同一寄存器既当实参又当保存值）、或混淆调用点时，推断可能偏差；以 `source`/`confidence` 和最终 `exit`/ESP 行为为准。
 - 构建：`cargo build --release`（`tools/xa-emu`）；`pe` 是默认 feature 并依赖 `vmp-unpack`，构建失败时回退 `cargo build --release --no-default-features`（code-only，`features.emu_pe=false`）。
 - 命令面：`xa-emu run --image <pe> [...]`、`xa-emu run --code <bin> --base <addr> [...]`、`xa-emu --version`、`xa-emu --capabilities [--json]`（输出 `{"code":true,"pe":<bool>}`）。
 - 选项：`--start/--until/--arg/--reg NAME=VALUE/--stack/--max-steps/--timeout-ms/--trace FILE/--dump FILE/--watch-writes/--watch-regs NAME,.../--reads FILE/--writes FILE/--json`；默认 1,000,000 步、10s、trace 上限 2,000,000 条、写记录 100,000 条、栈 dump 上限 1MB、最多 16 个 `--arg`。

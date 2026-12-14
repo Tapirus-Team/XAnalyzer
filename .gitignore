@@ -23,6 +23,8 @@ tests/fixtures/pe32-unknown.exe
 tests/fixtures/pe32-unknown-cdecl.exe
 tests/fixtures/pe32-unknown-pop.exe
 tests/fixtures/pe32-unknown-noargs.exe
+tests/fixtures/pe32-unknown-frame.exe
+tests/fixtures/pe32-unknown-saved.exe
 tests/fixtures/pe32-unknown-tail.exe
 tests/fixtures/pe32-unknown-slot.exe
 tests/fixtures/pe32-unknown-multi.exe

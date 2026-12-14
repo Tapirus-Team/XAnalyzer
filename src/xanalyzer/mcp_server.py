@@ -51,7 +51,8 @@ Rules:
   xa-emu reports `unsupported`. For a function inside the active PE pass `mode="pe"` with
   `start=<va>`; `mode="code"` is for raw bytes or devirt output. Unknown PE32 imports
   infer their stack cleanup per call site from the surrounding ESP setup and cleanup
-  instructions, then continue; `result.inferred_imports` / stage `data.inferred_imports`
+  instructions (saved-register pops count as frame restore, not argument cleanup), then
+  continue; `result.inferred_imports` / stage `data.inferred_imports`
   carry `argc`, `cleanup`, `source` and `confidence`. Only an unreadable call site or a
   tail call (`jmp [IAT]`) stops with `stop_reason="import"` / `emu.import_unknown`. ARM64 / non-x86 is still NOT_RUN;
   external emulator results are out-of-band.

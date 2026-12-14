@@ -622,10 +622,14 @@ def _infer_import(
 
     cdecl callers adjust esp after the call; stdcall/implicit-this callers leave
     it to the callee, so the callee cleanup comes from the bytes the caller
-    pushed or reserved before the call.
+    pushed or reserved before the call. Pops of registers saved before the call
+    are frame/register restores, not argument cleanup.
     """
-    caller_cleanup = _caller_cleanup(uc, ret, state.bits)
-    stack_argc, stack_source, confidence = _callee_argc(uc, state, esp)
+    pushed = _pushed_registers(uc, state)
+    caller_cleanup, restored = _caller_cleanup(uc, ret, state.bits, pushed)
+    stack_argc, stack_source, confidence, run_regs = _callee_argc(uc, state, esp)
+    saved = [reg for reg in run_regs if reg is not None and reg in restored]
+    stack_argc = max(0, stack_argc - len(saved))
     if caller_cleanup is not None:
         if stack_argc and caller_cleanup == stack_argc * 4:
             argc = stack_argc
@@ -642,6 +646,7 @@ def _infer_import(
         argc = stack_argc
         source = stack_source
         cleanup = stack_argc * 4
+    md = _disassembler(state.bits)
     return {
         "name": name,
         "stub": hex(stub),
@@ -653,21 +658,43 @@ def _infer_import(
         "confidence": confidence,
         "caller_cleanup": caller_cleanup or 0,
         "stack_argc": stack_argc,
+        "saved_regs": [md.reg_name(reg) for reg in saved],
         "esp_entry": esp,
         "esp_call": esp + 4,
         "esp_after": esp + 4 + cleanup,
     }
 
 
-def _callee_argc(uc: Uc, state: _State, esp: int) -> tuple[int, str, str]:
+def _pushed_registers(uc: Uc, state: _State) -> set[int]:
+    if len(state.history) < 2:
+        return set()
+    md = _disassembler(state.bits)
+    pushed: set[int] = set()
+    for index in range(len(state.history) - 2, max(-1, len(state.history) - 2 - HISTORY_LIMIT), -1):
+        insn = _decode_at(uc, state.history[index][0], md)
+        if insn is None:
+            break
+        if insn.group(capstone.CS_GRP_CALL) or insn.group(capstone.CS_GRP_RET):
+            break
+        if insn.mnemonic == "push" and insn.operands:
+            operand = insn.operands[0]
+            if operand.type == capstone.x86.X86_OP_REG:
+                pushed.add(operand.reg)
+    return pushed
+
+
+def _callee_argc(
+    uc: Uc, state: _State, esp: int
+) -> tuple[int, str, str, list[int | None]]:
     history = state.history
     if len(history) < 2:
-        return 0, "none", "low"
+        return 0, "none", "low", []
     call_index = len(history) - 1
     if history[call_index][2] != esp + 4:
-        return 0, "none", "low"
+        return 0, "none", "low", []
     md = _disassembler(state.bits)
     pushes = 0
+    run_regs: list[int | None] = []
     index = call_index - 1
     while index >= 0:
         insn = _decode_at(uc, history[index][0], md)
@@ -675,9 +702,13 @@ def _callee_argc(uc: Uc, state: _State, esp: int) -> tuple[int, str, str]:
             break
         delta = history[index][2] - history[index + 1][2]
         pushes += delta if delta > 0 else 4
+        register = None
+        if insn.operands and insn.operands[0].type == capstone.x86.X86_OP_REG:
+            register = insn.operands[0].reg
+        run_regs.append(register)
         index -= 1
     if pushes:
-        return min(pushes // 4, MAX_INFERRED_ARGS), "pushes", "high"
+        return min(pushes // 4, MAX_INFERRED_ARGS), "pushes", "high", run_regs
 
     slots = 0
     reserved = 0
@@ -701,18 +732,21 @@ def _callee_argc(uc: Uc, state: _State, esp: int) -> tuple[int, str, str]:
         if slot is not None:
             slots = max(slots, min(slot + 4, MAX_INFERRED_BYTES))
     if slots:
-        return min(slots // 4, MAX_INFERRED_ARGS), "esp_slots", "medium"
+        return min(slots // 4, MAX_INFERRED_ARGS), "esp_slots", "medium", []
     if reserved:
-        return min(reserved // 4, MAX_INFERRED_ARGS), "sub_esp", "medium"
-    return 0, "none", "low"
+        return min(reserved // 4, MAX_INFERRED_ARGS), "sub_esp", "medium", []
+    return 0, "none", "low", []
 
 
-def _caller_cleanup(uc: Uc, address: int, bits: int) -> int | None:
+def _caller_cleanup(
+    uc: Uc, address: int, bits: int, pushed: set[int]
+) -> tuple[int | None, set[int]]:
     blob = _read_code(uc, address, 64)
     if not blob:
-        return None
+        return None, set()
     md = _disassembler(bits)
     instructions = list(md.disasm(blob, address))
+    restored: set[int] = set()
     for index, insn in enumerate(instructions[:CLEANUP_SCAN]):
         if insn.group(capstone.CS_GRP_CALL) or insn.group(capstone.CS_GRP_RET):
             break
@@ -721,22 +755,47 @@ def _caller_cleanup(uc: Uc, address: int, bits: int) -> int | None:
         if insn.mnemonic == "add" and _reg_operand(insn, 0, capstone.x86.X86_REG_ESP):
             value = _imm_operand(insn, 1)
             if value is not None and value > 0:
-                return int(value)
+                return int(value), restored
         if insn.mnemonic == "lea" and _reg_operand(insn, 0, capstone.x86.X86_REG_ESP):
             slot = _esp_mem_disp(insn, 1)
             if slot is not None and slot > 0:
-                return min(slot, MAX_INFERRED_BYTES)
+                return min(slot, MAX_INFERRED_BYTES), restored
         if insn.mnemonic in ("pop", "popad", "popal"):
-            total = 0
-            for item in instructions[index:index + CLEANUP_SCAN]:
-                if item.mnemonic == "pop":
-                    total += 4
-                elif item.mnemonic in ("popad", "popal"):
-                    total += 32
-                else:
-                    break
-            return total or 4
-    return None
+            total, saved = _pop_cleanup(instructions[index:index + CLEANUP_SCAN], pushed)
+            restored |= saved
+            if total:
+                return total, restored
+            continue
+    return None, restored
+
+
+_CALLEE_SAVED = {
+    capstone.x86.X86_REG_EBX,
+    capstone.x86.X86_REG_ESI,
+    capstone.x86.X86_REG_EDI,
+    capstone.x86.X86_REG_EBP,
+    capstone.x86.X86_REG_ESP,
+}
+
+
+def _pop_cleanup(items: list[capstone.CsInsn], pushed: set[int]) -> tuple[int, set[int]]:
+    """Count argument-discarding pops; saved-register pops are frame restores."""
+    total = 0
+    restored: set[int] = set()
+    for insn in items:
+        if insn.mnemonic == "pop":
+            register = None
+            if insn.operands and insn.operands[0].type == capstone.x86.X86_OP_REG:
+                register = insn.operands[0].reg
+            if register is not None and (register in pushed or register in _CALLEE_SAVED):
+                restored.add(register)
+                continue
+            total += 4
+        elif insn.mnemonic in ("popad", "popal"):
+            break
+        else:
+            break
+    return total, restored
 
 
 _DISASM_CACHE: dict[int, capstone.Cs] = {}

@@ -20,8 +20,8 @@
 
 两个后端共有的边界：
 
-- 不是系统模拟器：没有 WinAPI 语义、没有调度、没有真实内存管理；导入调用是合成 stub（返回 0）。PE32 常见 stdcall 按内置参数表用 `ret imm16` 清栈；未列入的 PE32 导入按调用点动态推断：先看返回地址后的显式清栈（`add esp,imm`/`lea esp,[esp+imm]`/`pop*`），没有则从调用前执行历史里的 `push`（按实际 ESP 变化）/`sub esp`/`[esp+disp]` 实参槽推 `argc`，按 `ret 0` 或 `ret argc*4` 的效果返回。每个不同的 `(name, argc, source)` 记录一次，写进 `result.inferred_imports` 和 stage `data.inferred_imports`（`argc/cleanup/source/stack_source/confidence/esp_*`）。
-- 推断不是签名数据库：清栈发生在更远的块、`sub esp`/`[esp+disp]` 同时用于局部变量、或混淆调用点时会偏差；`source`/`confidence` 仅为推断强度，最终以 `exit` 与实际 ESP 行为为准。只有返回地址/调用点不可读，或调用点不是 `call`（tail-call `jmp [IAT]`）时才以 `stop_reason=import` 停下。
+- 不是系统模拟器：没有 WinAPI 语义、没有调度、没有真实内存管理；导入调用是合成 stub（返回 0）。PE32 常见 stdcall 按内置参数表用 `ret imm16` 清栈；未列入的 PE32 导入按调用点动态推断：先看返回地址后的显式清栈（`add esp,imm`/`lea esp,[esp+imm]`/`pop reg`）；`pop ebx/esi/edi/ebp` 与 `popad/popal` 视为寄存器/帧恢复，`pop eax/ecx/edx` 在调用前有同寄存器 `push` 时也视为保存/恢复，未配对的 `pop` 才按 4 字节清栈。没有显式清栈时，从调用前执行历史里的 `push`（按实际 ESP 变化）/`sub esp`/`[esp+disp]` 实参槽推 `argc`，按 `ret 0` 或 `ret argc*4` 的效果返回。每个不同的 `(name, argc, source)` 记录一次，写进 `result.inferred_imports` 和 stage `data.inferred_imports`（`argc/cleanup/source/stack_source/confidence/caller_cleanup/stack_argc/saved_regs/esp_*`）。
+- 推断不是签名数据库：清栈发生在更远的块、`sub esp`/`[esp+disp]` 同时用于局部变量、`push`/`pop` 配对误判（同一寄存器既当实参又当保存值）、或混淆调用点时会偏差；`source`/`confidence` 仅为推断强度，最终以 `exit` 与实际 ESP 行为为准。只有返回地址/调用点不可读，或调用点不是 `call`（tail-call `jmp [IAT]`）时才以 `stop_reason=import` 停下。
 - PE 在 preferred image base 上映射；Unicorn 后端不处理重定位与 TLS 回调。x86 参数按 cdecl 压栈，x64 前 4 个走寄存器。
 - 默认不执行原始样本进程；模拟结果是“模拟”，必须与真机区分。
 

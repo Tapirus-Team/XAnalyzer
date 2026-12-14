@@ -20,6 +20,8 @@ NEEDED = (
     "pe32-unknown-cdecl.exe",
     "pe32-unknown-pop.exe",
     "pe32-unknown-noargs.exe",
+    "pe32-unknown-frame.exe",
+    "pe32-unknown-saved.exe",
     "pe32-unknown-tail.exe",
     "pe32-unknown-slot.exe",
     "pe32-unknown-multi.exe",
