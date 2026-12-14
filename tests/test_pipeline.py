@@ -5,7 +5,9 @@ from __future__ import annotations
 from shutil import copy2
 
 from conftest import pe_gnu_marker
+
 from xanalyzer import pipeline, report
+from xanalyzer.errors import XaError
 from xanalyzer.workspace import Workspace
 
 
@@ -96,6 +98,31 @@ def test_profile_applies_allows_an_unknown_packer_family():
     native = {"recommended_route": "native-x64", "candidates": []}
     assert pipeline._profile_applies("vmp", native) is False
     assert pipeline._profile_applies("native", native) is True
+
+
+def test_stage_failing_before_recording_is_marked_and_fails(tmp_path, monkeypatch):
+    original = pipeline._execute
+
+    def boom(ctx, stage):
+        if stage == "strings":
+            raise XaError("boom before record", code="test.boom")
+        return original(ctx, stage)
+
+    monkeypatch.setattr(pipeline, "_execute", boom)
+    result = pipeline.run(pe_gnu_marker(), profile="native", ws_root=tmp_path)
+
+    assert result["ok"] is False
+    assert result["exit_code"] == 1
+    assert result["stopped_at"] == "strings"
+    ws = Workspace.open(result["ws"])
+    record = ws.latest("strings")
+    assert record["status"] == "failed"
+    assert record["verification"] == {
+        "gate": "pipeline.stage",
+        "result": "fail",
+        "detail": "test.boom: boom before record",
+    }
+    assert record["error"] == {"message": "boom before record", "code": "test.boom"}
 
 
 def test_wrong_profile_stops_without_failing(tmp_path):

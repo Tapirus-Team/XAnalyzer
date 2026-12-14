@@ -238,6 +238,25 @@ def _safe_execute(ctx: Context, stage: str) -> dict:
             )
         return {"status": "skipped", "detail": exc.message}
     except XaError as exc:
+        # The operation raised before it could record its own stage. Record the failed
+        # attempt here, otherwise _finish() sees no record and reports a false success.
+        ctx.ws.record_stage(
+            {
+                "id": stage,
+                "status": "failed",
+                "tool": "xanalyzer.pipeline",
+                "argv": ["pipeline", stage],
+                "exit_code": None,
+                "summary": f"failed: {exc.message}",
+                "artifacts": [],
+                "verification": {
+                    "gate": "pipeline.stage",
+                    "result": "fail",
+                    "detail": f"{exc.code}: {exc.message}",
+                },
+                "error": {"message": exc.message, "code": exc.code},
+            }
+        )
         return {"status": "failed", "detail": exc.message}
 
 
