@@ -19,7 +19,7 @@ from .workspace import Workspace
 EXIT_OK = 0
 ENGINES = ("auto", "xa-emu", "unicorn")
 PARTIAL_REASONS = {"limit", "timeout", "requested", "halted"}
-FAILED_REASONS = {"unsupported", "invalid", "syscall", "interrupt", "error"}
+FAILED_REASONS = {"unsupported", "invalid", "syscall", "interrupt", "error", "import"}
 STACK_DUMP_NAME = "memory.bin"
 
 
@@ -278,7 +278,7 @@ def _unicorn_execute(ws: Workspace, params: dict) -> dict:
     duration_ms = int((time.monotonic() - started) * 1000)
     bits = payload.get("bits", bits)
     stop_reason = payload.get("stop_reason")
-    exit_code = 0 if stop_reason == "exit" else 3 if stop_reason in ("invalid", "unsupported") else 1
+    exit_code = 0 if stop_reason == "exit" else 3 if stop_reason in ("invalid", "unsupported", "import") else 1
     argv = _unicorn_argv(mode=mode, image=image, code=code, bits=bits, params=params)
     result_rel = f"artifacts/emu/{run_id}/result.json"
     write_json(

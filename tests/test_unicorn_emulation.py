@@ -188,6 +188,21 @@ def test_sys_images_are_rejected(tmp_path):
     assert exc.value.code == "emu.kernel_unsupported"
 
 
+def test_pe32_unknown_import_stops_before_guessing(tmp_path, toolchain):
+    workspace = Workspace.create(FIXTURES / "pe32-unknown.exe", tmp_path / "ws")
+    triage.run(workspace)
+
+    result = emulate.run(workspace, mode="pe", engine="auto", max_steps=20, toolchain=toolchain)
+
+    assert result["engine"] == "unicorn"
+    assert result["result"]["stop_reason"] == "import"
+    assert result["result"]["error"]["code"] == "emu.import_unknown"
+    assert "MysteryApi" in result["result"]["error"]["message"]
+    assert result["result"]["imports_emulated"] is False
+    assert result["status"] == "failed"
+    assert result["stage"]["verification"]["result"] == "fail"
+
+
 def test_pe32_stdcall_import_pops_argument(tmp_path, toolchain):
     workspace = Workspace.create(FIXTURES / "pe32-stdcall.exe", tmp_path / "ws")
     triage.run(workspace)

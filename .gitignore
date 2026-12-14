@@ -19,6 +19,7 @@ tests/fixtures/pe-gnu-marker.exe
 tests/fixtures/fake_pe_*.exe
 tests/fixtures/pe32-synthetic.exe
 tests/fixtures/pe32-stdcall.exe
+tests/fixtures/pe32-unknown.exe
 3rdparty/
 tools/ghidra/
 tools/jdk/

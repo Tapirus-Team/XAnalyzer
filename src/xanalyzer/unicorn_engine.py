@@ -63,8 +63,9 @@ MAX_IMAGE = 0x1000_0000
 MASK32 = 0xFFFF_FFFF
 MASK64 = 0xFFFF_FFFF_FFFF_FFFF
 
-# PE32 imports are stdcall: the callee must pop its arguments. Only common
-# APIs are listed; unknown imports use a zero-argument stub.
+# PE32 imports are stdcall: the callee must pop its arguments. Only APIs with
+# a verified argument count get a ret imm16 stub; unknown PE32 imports stop
+# before execution instead of guessing their stack cleanup.
 _STDCALL_ARGC = {
     "NtClose": 1,
     "CloseHandle": 1,
@@ -145,6 +146,9 @@ class _State:
     writes: list[dict[str, Any]] = field(default_factory=list)
     reads: list[dict[str, Any]] = field(default_factory=list)
     interrupted: bool = False
+    stop_imports: dict[int, str] = field(default_factory=dict)
+    import_stop: str | None = None
+    import_stop_address: int | None = None
 
     @property
     def mask(self) -> int:
@@ -215,7 +219,7 @@ def run(
         bits = image_bits
         _validate_watch_regs(watch_regs, bits)
         try:
-            uc, entry, sentinel = _map_pe(target, binary, bits, stack)
+            uc, entry, sentinel, stop_imports = _map_pe(target, binary, bits, stack)
         except UcError as exc:
             raise XaError(f"cannot map PE image: {exc}", code="emu.map") from exc
         if start is not None:
@@ -241,6 +245,7 @@ def run(
             uc, pc, sentinel = _map_code(Path(code), int(base), bits, stack)
         except UcError as exc:
             raise XaError(f"cannot map code: {exc}", code="emu.map") from exc
+        stop_imports = {}
         _apply_regs(uc, bits, regs)
         stop = int(until) if until is not None else sentinel
         stack_base = CODE_STACK_BASE
@@ -254,6 +259,7 @@ def run(
         watch_regs=watch_regs,
         watch_writes=watch_writes or writes_path is not None,
         capture_reads=reads_path is not None,
+        stop_imports=stop_imports,
     )
     _install_hooks(uc, state)
     started = time.monotonic()
@@ -267,6 +273,17 @@ def run(
         elapsed_ms = (time.monotonic() - started) * 1000
         if state.interrupted:
             stop_reason = "interrupt"
+        elif state.import_stop is not None:
+            stop_reason = "import"
+            error = {
+                "code": "emu.import_unknown",
+                "message": (
+                    f"unknown PE32 import {state.import_stop}; "
+                    "refusing to guess stdcall argument cleanup"
+                ),
+                "address": hex(state.import_stop_address or 0),
+                "opcode": None,
+            }
         elif _read_reg(uc, state.ip_reg, state.mask) == stop:
             stop_reason = "exit"
         elif state.steps >= steps_limit:
@@ -298,7 +315,7 @@ def run(
         "read_entries": len(state.reads),
         "dump": str(dump_path) if dump_path is not None else None,
         "dump_start": None,
-        "imports_emulated": mode == "pe",
+        "imports_emulated": mode == "pe" and state.import_stop is None,
         "non_deterministic": False,
         "error": error,
     }
@@ -332,7 +349,9 @@ def _pe_bits(binary: Any) -> int:
     raise GateError("emu.arch", f"unsupported PE magic {magic}", result="not_run", code="emu.arch")
 
 
-def _map_pe(path: Path, binary: Any, bits: int, stack: int | None) -> tuple[Uc, int, int]:
+def _map_pe(
+    path: Path, binary: Any, bits: int, stack: int | None
+) -> tuple[Uc, int, int, dict[int, str]]:
     expected = lief.PE.Header.MACHINE_TYPES.I386 if bits == 32 else lief.PE.Header.MACHINE_TYPES.AMD64
     if binary.header.machine != expected:
         raise GateError(
@@ -382,12 +401,12 @@ def _map_pe(path: Path, binary: Any, bits: int, stack: int | None) -> tuple[Uc, 
     uc.mem_map(sentinel, PAGE, UC_PROT_ALL)
     uc.mem_write(sentinel, b"\xcc")
 
-    _patch_imports(uc, binary, base, size, bits)
+    stop_imports = _patch_imports(uc, binary, base, size, bits)
     uc.mem_map(STACK_BASE, stack_size, UC_PROT_READ | UC_PROT_WRITE)
     sp = STACK_BASE + stack_size - 0x1000
     uc.mem_write(sp, _pack(sentinel, bits))
     uc.reg_write(state_sp_reg(bits), sp)
-    return uc, base + entry_rva, sentinel
+    return uc, base + entry_rva, sentinel, stop_imports
 
 
 def _map_code(path: Path, base: int, bits: int, stack: int | None) -> tuple[Uc, int, int]:
@@ -411,12 +430,15 @@ def _map_code(path: Path, base: int, bits: int, stack: int | None) -> tuple[Uc, 
     return uc, base, sentinel
 
 
-def _patch_imports(uc: Uc, binary: Any, base: int, size: int, bits: int) -> int:
+def _patch_imports(
+    uc: Uc, binary: Any, base: int, size: int, bits: int
+) -> dict[int, str]:
+    stop_imports: dict[int, str] = {}
     patched = 0
     try:
         modules = list(binary.imports)
     except Exception:
-        return 0
+        return stop_imports
     for module in modules:
         try:
             entries = list(module.entries)
@@ -436,15 +458,21 @@ def _patch_imports(uc: Uc, binary: Any, base: int, size: int, bits: int) -> int:
             if patched >= MAX_STUBS:
                 raise XaError("too many imports for the stub region", code="emu.imports")
             stub = STUB_BASE + patched * STUB_STRIDE
-            argc = _STDCALL_ARGC.get(str(getattr(entry, "name", "") or ""), 0) if bits == 32 else 0
-            code = b"\x31\xc0" + (b"\xc3" if argc == 0 else b"\xc2" + struct.pack("<H", argc * 4))
-            uc.mem_write(stub, code)
+            name = str(getattr(entry, "name", "") or "")
+            if bits == 32 and name not in _STDCALL_ARGC:
+                label = name or f"ordinal#{getattr(entry, 'ordinal', '?')}"
+                uc.mem_write(stub, b"\xcc")
+                stop_imports[stub] = label
+            else:
+                argc = _STDCALL_ARGC.get(name, 0) if bits == 32 else 0
+                code = b"\x31\xc0" + (b"\xc3" if argc == 0 else b"\xc2" + struct.pack("<H", argc * 4))
+                uc.mem_write(stub, code)
             try:
                 uc.mem_write(va, _pack(stub, bits))
             except UcError:
                 continue
             patched += 1
-    return patched
+    return stop_imports
 
 
 def _apply_stack_args(uc: Uc, bits: int, args: list[int]) -> None:
@@ -505,6 +533,12 @@ def _install_hooks(uc: Uc, state: _State) -> None:
 
 
 def _on_code(uc: Uc, address: int, size: int, state: _State) -> None:
+    name = state.stop_imports.get(address)
+    if name is not None:
+        state.import_stop = name
+        state.import_stop_address = address
+        uc.emu_stop()
+        return
     state.steps += 1
     if not state.trace_enabled:
         return

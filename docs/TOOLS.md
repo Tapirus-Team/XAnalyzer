@@ -117,7 +117,7 @@ required：`fast-decomp`、`xa-emu`、`yara-x`、Python 依赖（`lief`、`capst
 ## 8. 模拟（xa-emu / unicorn）
 
 - 双后端：`xa-emu`（Rust/x86rc-emu，x86-64，整数指令）与 `unicorn`（Python 绑定，x86 32/64，支持 SSE 等）。`xa emu --engine auto|xa-emu|unicorn`：PE32、`--bits 32`、以及 xa-emu 报 `unsupported`/不可用时走 unicorn；其余走 xa-emu。强制 xa-emu 不回退，且 `--bits 32` 直接报 `emu.arch`；stage 的 `data.engine`/`data.fallback_from` 记录实际后端与回退来源。
-- 以下 xa-emu 细节仍适用于默认后端。unicorn 的 PE 映射在 preferred image base，导入槽写合成 stub（`xor eax,eax` + `ret`/`ret imm16`）：PE32 常见 stdcall API 按内置参数表清栈，未列入的导入按 0 参处理，可能造成 ESP 偏移；x64 由调用方清栈。不处理重定位/TLS；32 位参数按 cdecl 压栈，64 位与 xa-emu 相同；32 位 trace 用 `eip` 字段，64 位用 `rip`。
+- 以下 xa-emu 细节仍适用于默认后端。unicorn 的 PE 映射在 preferred image base，导入槽写合成 stub（`xor eax,eax` + `ret`/`ret imm16`）：PE32 常见 stdcall API 按内置参数表清栈；**未列入参数表的 PE32 导入会在执行前停下**（`stop_reason=import`、`emu.import_unknown`），不猜参数个数与清栈方式；x64 导入由调用方清栈。不处理重定位/TLS；32 位参数按 cdecl 压栈，64 位与 xa-emu 相同；32 位 trace 用 `eip` 字段，64 位用 `rip`。
 - 构建：`cargo build --release`（`tools/xa-emu`）；`pe` 是默认 feature 并依赖 `vmp-unpack`，构建失败时回退 `cargo build --release --no-default-features`（code-only，`features.emu_pe=false`）。
 - 命令面：`xa-emu run --image <pe> [...]`、`xa-emu run --code <bin> --base <addr> [...]`、`xa-emu --version`、`xa-emu --capabilities [--json]`（输出 `{"code":true,"pe":<bool>}`）。
 - 选项：`--start/--until/--arg/--reg NAME=VALUE/--stack/--max-steps/--timeout-ms/--trace FILE/--dump FILE/--watch-writes/--watch-regs NAME,.../--reads FILE/--writes FILE/--json`；默认 1,000,000 步、10s、trace 上限 2,000,000 条、写记录 100,000 条、栈 dump 上限 1MB、最多 16 个 `--arg`。
@@ -127,7 +127,7 @@ required：`fast-decomp`、`xa-emu`、`yara-x`、Python 依赖（`lief`、`capst
 - code 模式（`xa emu --mode code` / `xa-emu run --code --base`）：`--bits` 默认 64；32 位由 unicorn 后端处理。栈基址 `0x5000_0000`，`rsp` 取栈顶下方 0x1000，`[rsp]` 写 sentinel；只接受 `--reg`，`--arg` 报用法错误。
 - `stop_reason`：
 
-| 取值 | 含义 | xa-emu 退出码 | `emu:run` 门禁 |
+| 取值 | 含义 | 退出码 | `emu:run` 门禁 |
 | --- | --- | --- | --- |
 | `exit` | 命中 sentinel/`--until` | 0 | `pass` |
 | `halted` | 引擎停机 | 1 | `partial`（not_run） |
@@ -136,12 +136,13 @@ required：`fast-decomp`、`xa-emu`、`yara-x`、Python 依赖（`lief`、`capst
 | `requested` | 显式停止 | 1 | `partial`（not_run） |
 | `unsupported` | 非整数指令（SSE/x87/AVX） | 3 | `fail` |
 | `invalid` | 非法指令（如 `ud2`） | 3 | `fail` |
+| `import` | 未知 PE32 导入，未执行（不猜清栈） | 3（仅 unicorn） | `fail` |
 | `syscall`/`interrupt` | 执行到系统调用/中断 | 1 | `fail` |
 | `error` | 其它错误（导入缺失、PE 不可用等） | 1；`emu.arch`/`emu.kernel_unsupported`/`emu.io`/`emu.parse` 为 2 | `fail` |
 
-- unicorn 后端使用同一组 `stop_reason` 与退出码：`exit` 0，`invalid`/`unsupported` 3，其余 1；SSE/x87/AVX 通常可执行，不再触发 `unsupported`。PE 位数与 `--bits` 冲突报 `emu.arch`（not_run）。
+- unicorn 后端使用同一组 `stop_reason` 与退出码：`exit` 0，`invalid`/`unsupported`/`import` 3，其余 1；SSE/x87/AVX 通常可执行，不再触发 `unsupported`。PE 位数与 `--bits` 冲突报 `emu.arch`（not_run）。
 
-包装层：`xa emu run` 记录 `emu:run`，gate 为 `emu.run`；`xa emu diff` 同样记录在 `emu:run` 下，gate 为 `emu.diff`，只有两边都 `exit` 才可能 `matches`，`--compare-stack` 时才比较栈 dump 哈希。CLI 退出码：`exit` → 0；`invalid`/`unsupported` → 3；其它失败 → 1。`diff` 的任一侧硬失败（`invalid`/`unsupported`/`syscall`/`interrupt`/`error`）记 `failed`，只有 `limit`/`timeout` 这类提前停止才记 `partial`。MCP 的 `xa_emu` 先按 `engine`/`mode` 检查后端（`auto` 下 PE 有 xa-emu 或 unicorn 即放行）；产物在 `artifacts/emu/<run-id>/{result.json,trace.jsonl,memory.bin}`，请求时另加 `reads.jsonl` / `writes.jsonl`。
+包装层：`xa emu run` 记录 `emu:run`，gate 为 `emu.run`；`xa emu diff` 同样记录在 `emu:run` 下，gate 为 `emu.diff`，只有两边都 `exit` 才可能 `matches`，`--compare-stack` 时才比较栈 dump 哈希。CLI 退出码：`exit` → 0；`invalid`/`unsupported`/`import` → 3；其它失败 → 1。`diff` 的任一侧硬失败（`invalid`/`unsupported`/`syscall`/`interrupt`/`error`/`import`）记 `failed`，只有 `limit`/`timeout` 这类提前停止才记 `partial`。MCP 的 `xa_emu` 先按 `engine`/`mode` 检查后端（`auto` 下 PE 有 xa-emu 或 unicorn 即放行）；产物在 `artifacts/emu/<run-id>/{result.json,trace.jsonl,memory.bin}`，请求时另加 `reads.jsonl` / `writes.jsonl`。
 
 ## 9. 环境变量与样本门控
 

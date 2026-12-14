@@ -16,6 +16,7 @@ NEEDED = (
     "fake_pe_tvm0.exe",
     "pe32-synthetic.exe",
     "pe32-stdcall.exe",
+    "pe32-unknown.exe",
 )
 
 

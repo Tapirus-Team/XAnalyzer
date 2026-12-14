@@ -387,7 +387,7 @@ def cmd_emu(args: argparse.Namespace) -> int:
         emit(args, {"ok": result["ok"], "ws": str(ws.root), **result}, human)
         if result["ok"]:
             return 0
-        return 3 if result["result"].get("stop_reason") in ("invalid", "unsupported") else 1
+        return 3 if result["result"].get("stop_reason") in ("invalid", "unsupported", "import") else 1
 
     second = dict(params)
     if args.diff_until is not None:

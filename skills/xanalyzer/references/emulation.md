@@ -20,7 +20,7 @@
 
 两个后端共有的边界：
 
-- 不是系统模拟器：没有 WinAPI 语义、没有调度、没有真实内存管理；导入调用是合成 stub（返回 0）。PE32 常见 stdcall 按内置参数表用 `ret imm16` 清栈，未列入的导入按 0 参处理，ESP 可能偏移。
+- 不是系统模拟器：没有 WinAPI 语义、没有调度、没有真实内存管理；导入调用是合成 stub（返回 0）。PE32 常见 stdcall 按内置参数表用 `ret imm16` 清栈；未列入的 PE32 导入在执行前停下（`stop_reason=import`、`emu.import_unknown`），不猜参数个数与清栈方式。
 - PE 在 preferred image base 上映射；Unicorn 后端不处理重定位与 TLS 回调。x86 参数按 cdecl 压栈，x64 前 4 个走寄存器。
 - 默认不执行原始样本进程；模拟结果是“模拟”，必须与真机区分。
 
@@ -49,13 +49,13 @@ uv run xa emu diff --ws <ws> --mode code --bits 32 --code a.bin --base 0x1000 --
 
 MCP 等价：`xa_emu(ws_path, action="run"|"diff", params={"engine": "auto", "bits": 32, ...})`。
 
-读 `result.stop_reason`：`exit`（正常返回）、`invalid`（非法指令，退出码 3）、`limit`（步数上限）、`timeout`、`unsupported`（xa-emu 未实现指令）、`interrupt`、`error`。
+读 `result.stop_reason`：`exit`（正常返回）、`invalid`（非法指令，退出码 3）、`limit`（步数上限）、`timeout`、`unsupported`（xa-emu 未实现指令）、`import`（未知 PE32 导入，退出码 3）、`interrupt`、`error`。
 
 ## 门禁
 
-- 只有 `stop_reason == "exit"` 才能讨论执行结果；`limit`/`timeout`/`unsupported`/`invalid` 一律写“未完成”并给出原因。
-- `diff` 需要两次运行都是 `exit` 才能判定一致；任一侧 `invalid`/`unsupported`/`syscall`/`interrupt`/`error` → `failed`，只有 `limit`/`timeout` 才记 `partial`。
-- `xa emu run` 的 CLI 退出码：`exit` → 0，`invalid`/`unsupported` → 3，其它失败 → 1。
+- 只有 `stop_reason == "exit"` 才能讨论执行结果；`limit`/`timeout`/`unsupported`/`invalid`/`import` 一律写“未完成”并给出原因。
+- `diff` 需要两次运行都是 `exit` 才能判定一致；任一侧 `invalid`/`unsupported`/`syscall`/`interrupt`/`error`/`import` → `failed`，只有 `limit`/`timeout` 才记 `partial`。
+- `xa emu run` 的 CLI 退出码：`exit` → 0，`invalid`/`unsupported`/`import` → 3，其它失败 → 1。
 - 回退不改变门禁：以 stage 的 `data.engine` 与 `verification.result` 为准，`fallback_from` 只解释为什么从 xa-emu 切走。
 - 需要看寄存器时加 `--watch-regs`：每条 trace 带执行前寄存器值；32 位用 eax/esp/eip，64 位用 rax/rsp/rip。
 - 导入调用是合成 stub，任何“API 返回值”结论都要标注 synthetic。

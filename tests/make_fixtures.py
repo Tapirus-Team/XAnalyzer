@@ -31,10 +31,13 @@ PE32_ENTRY = bytes.fromhex("6A00FF1550204000B82A000000C3")
 PE32_STDCALL_ENTRY = bytes.fromhex("89E56A00FF155020400089E029E889ECC3")
 
 
-def build_pe32(entry: bytes = PE32_ENTRY) -> bytes:
-    """Minimal PE32 whose entry calls the imported NtClose stub."""
+def build_pe32(entry: bytes = PE32_ENTRY, import_name: str = "NtClose") -> bytes:
+    """Minimal PE32 whose entry calls the imported ``import_name`` stub."""
     if len(entry) > 0x200:
         raise ValueError("PE32 entry code does not fit .text")
+    encoded_name = import_name.encode("ascii")
+    if not encoded_name or len(encoded_name) > 64:
+        raise ValueError("PE32 import name must be 1..64 ASCII bytes")
     buf = bytearray(0x600)
     buf[0:2] = b"MZ"
     struct.pack_into("<I", buf, 0x3C, 0x40)
@@ -75,7 +78,8 @@ def build_pe32(entry: bytes = PE32_ENTRY) -> bytes:
     struct.pack_into("<II", buf, 0x400 + 0x40, 0x2070, 0)
     struct.pack_into("<II", buf, 0x400 + 0x50, 0x2070, 0)
     buf[0x460:0x46A] = b"NTDLL.dll\0"
-    buf[0x470:0x479] = b"\0\0NtClose\0"
+    buf[0x470:0x472] = b"\0\0"  # hint/name table ordinal
+    buf[0x472:0x472 + len(encoded_name) + 1] = encoded_name + b"\0"
     return bytes(buf)
 
 
@@ -89,6 +93,7 @@ def main() -> int:
     (FIXTURES / "mov_eax_42_sse.bin").write_bytes(SSE_MOV_EAX_42)
     (FIXTURES / "pe32-synthetic.exe").write_bytes(build_pe32())
     (FIXTURES / "pe32-stdcall.exe").write_bytes(build_pe32(PE32_STDCALL_ENTRY))
+    (FIXTURES / "pe32-unknown.exe").write_bytes(build_pe32(import_name="MysteryApi"))
 
     if not PE_GNU.is_file():
         print(f"missing upstream fixture: {PE_GNU}", file=sys.stderr)

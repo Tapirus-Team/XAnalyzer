@@ -49,10 +49,11 @@ Rules:
 - Emulation goes through `xa_emu` only. engine=auto sends PE32 and `--bits 32` raw code to
   the in-process unicorn backend, keeps xa-emu for x86-64, and retries with unicorn when
   xa-emu reports `unsupported`. For a function inside the active PE pass `mode="pe"` with
-  `start=<va>`; `mode="code"` is for raw bytes or devirt output. ARM64 / non-x86 is still
-  NOT_RUN; external emulator results are out-of-band. Stage `data.engine` names the backend
-  that actually ran and `data.fallback_from` the retry source. (`unthemidator` embeds
-  Unicorn, but that is unpacking, not emulation.)
+  `start=<va>`; `mode="code"` is for raw bytes or devirt output. Unknown PE32 imports stop
+  with `stop_reason="import"` / `emu.import_unknown` instead of guessing stdcall stack
+  cleanup. ARM64 / non-x86 is still NOT_RUN; external emulator results are out-of-band.
+  Stage `data.engine` names the backend that actually ran and `data.fallback_from` the
+  retry source. (`unthemidator` embeds Unicorn, but that is unpacking, not emulation.)
 - `xa_pipeline` returns `stopped_at`: `wrong_profile` and `needs_human` are valid outcomes,
   not errors. A stage that cannot run is recorded as NOT_RUN; never report it as a pass.
 - Gates: `xa_fd` dispatches by arch — x86-64 PE/ELF uses fast-decomp (resident session),
