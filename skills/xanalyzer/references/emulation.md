@@ -1,8 +1,3 @@
----
-name: xanalyzer-emulation
-description: 用 xa-emu（x86rc-emu 引擎）对 PE 入口或裸 x86-64 代码做受控模拟执行，读取寄存器/停止原因/trace，并用 diff 做 oracle 对比。当需要观察函数行为、验证还原结果或区分“模拟成功”和“真机运行”时使用。触发词：模拟执行、xa emu、emulation、trace、寄存器对比、oracle。
----
-
 # 受控模拟执行（xa-emu）
 
 ## 概述

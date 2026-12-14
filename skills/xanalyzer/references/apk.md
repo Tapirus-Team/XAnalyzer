@@ -1,8 +1,3 @@
----
-name: xanalyzer-apk
-description: 用 rust_ASC 对 APK/DEX 做侦察、构件提取、单类/批量反编译、类/方法/字符串列表与引用查询。当目标是 Android 应用、需要看 manifest、定位类、找字符串/类型/方法引用或为 YARA 准备 DEX 时使用。触发词：APK 分析、DEX 反编译、xa apk、rust_ASC、findrefs、smali。
----
-
 # APK / DEX 分析（rust_ASC）
 
 ## 概述

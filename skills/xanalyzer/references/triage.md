@@ -1,8 +1,3 @@
----
-name: xanalyzer-triage
-description: 用 XAnalyzer 建立工作区并完成样本侦察与路由（PE/ELF/APK）。当拿到新样本、需要判断格式/架构、确认是否加壳、决定下一步脱壳还是直接反编译时使用。触发词：XAnalyzer triage、新样本侦察、判断加壳、xa init、路由选择。
----
-
 # XAnalyzer 侦察与路由
 
 ## 概述
@@ -77,7 +72,7 @@ MCP 等价：`xa_init` → `xa_triage` → `xa_route` → `xa_strings`。
   - x86/ARM64 原生反编译 → `ida-cheat-analyze` / `ghidra-cheat-analyze` / `binary-ninja-cheat-analyze`；
   - 完整 VMP VM 还原 → `vmp-restore`。
 - `recommended_route=unsupported` 且候选是 `generic-packer`（`.text` raw_size=0 且入口不在 `.text`）表示“已加壳但节名不带保护器签名”：不要判死，按 `route_note` 显式试 `xa unpack --tool vmp`，再用 `--tool themida`，保留 `unpack.dump` 通过的那个；试完仍失败才写 NOT_RUN。
-- 已知壳（VMP/Themida）走对应 unpack skill；`.tvm0` 走 devirt skill；APK 走 apk skill。
+- 已知壳（VMP/Themida）走 `unpack-vmp.md` / `unpack-themida.md`；`.tvm0` 走 `devirt-tvm.md`；APK 走 `apk.md`。
 
 ## 常见坑
 

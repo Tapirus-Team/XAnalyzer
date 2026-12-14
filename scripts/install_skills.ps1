@@ -3,8 +3,10 @@
   Install the xanalyzer-* skills into the omp skills directory.
 
 .DESCRIPTION
-  Copies only skills/xanalyzer-* directories. Existing directories are an error
-  unless -Force is given. -Check lists what is installed and parses frontmatter.
+  Copies only skills/xanalyzer* (the single entry skill, references included).
+  Existing directories are an error unless -Force is given. -Check lists what is
+  installed and parses frontmatter, plus legacy top-level xanalyzer-* skills that
+  an install removes.
 
 .PARAMETER Target
   Skills directory. Default: $HOME\.omp\agent\skills
@@ -22,7 +24,7 @@ param(
 $ErrorActionPreference = "Stop"
 $Repo = Split-Path -Parent $PSScriptRoot
 $Source = Join-Path $Repo "skills"
-$Skills = @(Get-ChildItem -Directory $Source | Where-Object { $_.Name -like "xanalyzer-*" } | Sort-Object Name)
+$Skills = @(Get-ChildItem -Directory $Source | Where-Object { $_.Name -like "xanalyzer*" } | Sort-Object Name)
 
 if ($Skills.Count -eq 0) {
     Write-Error "no xanalyzer-* skill directories under $Source"
@@ -38,6 +40,10 @@ function Get-SkillName([string]$Dir) {
 }
 
 $missing = 0
+$legacy = @()
+if (Test-Path $Target) {
+    $legacy = @(Get-ChildItem -Directory $Target | Where-Object { $_.Name -like "xanalyzer-*" } | Sort-Object Name)
+}
 if ($Check) {
     Write-Output "repo   : $Repo"
     Write-Output "target : $Target"
@@ -48,12 +54,23 @@ if ($Check) {
         $flag = if ($name -eq $skill.Name) { "ok" } else { "BAD-FRONTMATTER"; $missing++ }
         Write-Output ("{0,-32} name={1,-32} {2,-14} {3}" -f $skill.Name, $name, $installed, $flag)
     }
+    foreach ($stale in $legacy) {
+        Write-Output ("{0,-32} legacy-installed (removed on install)" -f $stale.Name)
+        $missing++
+    }
     if ($missing -gt 0) { exit 1 }
     exit 0
 }
 
 if (-not (Test-Path $Target)) {
     New-Item -ItemType Directory -Path $Target -Force | Out-Null
+}
+
+# The old layout shipped 9 top-level xanalyzer-* skills. Their trigger words would
+# keep firing next to the single entry skill, so an install removes them.
+foreach ($stale in @(Get-ChildItem -Directory $Target | Where-Object { $_.Name -like "xanalyzer-*" })) {
+    Remove-Item -Recurse -Force $stale.FullName
+    Write-Output "removed legacy $($stale.Name)"
 }
 
 foreach ($skill in $Skills) {

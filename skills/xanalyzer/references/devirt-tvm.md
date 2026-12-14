@@ -1,8 +1,3 @@
----
-name: xanalyzer-devirt-tvm
-description: 用 tvm-recover 对腾讯 ACE `.tvm0` 虚拟化样本做扫描、语义恢复（guest listing）、可选的差分验证。当样本含 .tvm0、需要把 VM 处理后的代码还原为可读 listing 或验证还原等价性时使用。触发词：TVM 反虚拟化、.tvm0、tvm-recover、xa devirt、guest listing、差分验证。
----
-
 # TVM 反虚拟化（tvm-recover）
 
 ## 概述

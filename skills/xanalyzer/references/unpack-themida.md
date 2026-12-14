@@ -1,8 +1,3 @@
----
-name: xanalyzer-unpack-themida
-description: 用 unthemidator 对 Themida / WinLicense / Code Virtualizer 样本做脱壳、PE 重建、导入恢复与 VM 入口枚举。当 triage 报告 Themida/WinLicense、需要拿到可反编译 dump 或 VM 入口清单时使用。触发词：Themida 脱壳、WinLicense、unthemidator、xa unpack themida、vms.json。
----
-
 # Themida 脱壳（unthemidator）
 
 ## 概述

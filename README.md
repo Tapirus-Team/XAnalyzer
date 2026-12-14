@@ -77,7 +77,7 @@ powershell -ExecutionPolicy Bypass -File scripts/install_skills.ps1 -Check
 powershell -ExecutionPolicy Bypass -File scripts/install_skills.ps1
 ```
 
-9 个 skill（`skills/README.md` 有对照表）：analyze（入口，一条命令跑全链）、triage、unpack-vmp、unpack-themida、devirt-tvm、native-decompile、emulation、apk、yara。
+一个 skill + 8 份按需参考手册（`skills/README.md`）：`xanalyzer` 是唯一入口，阶段细节放在 `skills/xanalyzer/references/`，由 `stopped_at`/路由决定加载哪一份。安装脚本会同时清理旧的顶层 `xanalyzer-*` skill。
 
 ## 安全与授权
 

@@ -1,8 +1,3 @@
----
-name: xanalyzer-yara
-description: 从已完成的分析产物生成 YARA 候选规则，用 yara-x 编译、扫描并用基线做误报门禁。当需要把样本特征固化为可复用的检测规则、验证规则唯一性或准备打击报告时使用。触发词：YARA 规则、特征提取、规则校验、baseline 误报、xa yara。
----
-
 # YARA 特征与校验
 
 ## 概述

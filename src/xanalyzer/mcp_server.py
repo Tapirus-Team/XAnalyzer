@@ -64,6 +64,9 @@ Rules:
   `elapsed_ms` from its inventory when making parallel-decompilation claims.
 - YARA rules must stay ASCII; `xa_yara_validate` is the only evidence that a rule discriminates.
 - Read `reports/report.md` for cited evidence ids, and `manifest.json` for stage argv/hashes.
+- Stage manuals (triage, unpack-vmp, unpack-themida, devirt-tvm, native-decompile,
+  emulation, apk, yara) ship with the `xanalyzer` skill; if it is installed, load
+  `skill://xanalyzer/references/<stage>.md` when a route needs the per-stage gates.
 """
 
 IDLE_SECONDS = 1800

@@ -1,40 +1,58 @@
 # XAnalyzer skills
 
-9 个工作流 skill，对应 `xa` CLI 与 `xa-mcp` 的 17 个工具。它们只描述**怎么用**与**什么算完成**，不复制工具实现。
+一个 `xanalyzer` skill + 8 份按需加载的阶段手册，对应 `xa` CLI 与 `xa-mcp` 的 17 个工具。
 
-| Skill | 何时使用 | 主要命令 |
+REA 的做法是「工具描述管单阶段怎么调，skill 只负责顺序、判读与交付」。这里同理：`xa-mcp` 的 server instructions 与每个 `xa_*` 工具的 docstring 已给出参数和门禁；`SKILL.md` 只保留入口、`stopped_at` 分支与跨阶段口径，阶段手册放进 `references/`，由路由决定加载哪一份。不再用 9 个顶层 skill 抢触发，也不再跨 skill 引用。
+
+## 结构
+
+```text
+skills/xanalyzer/
+  SKILL.md                    # 唯一入口：pipeline、路由分支、报告口径、交付
+  references/
+    triage.md                 # 侦察、route 判读、§0 能力面读法
+    unpack-vmp.md             # vmp-unpack
+    unpack-themida.md         # unthemidator
+    devirt-tvm.md             # tvm-recover
+    native-decompile.md       # fast-decomp / PE32 Ghidra
+    emulation.md              # xa-emu
+    apk.md                    # rust_ASC
+    yara.md                   # yara-x
+```
+
+| 参考手册 | 何时加载 | 主要命令 |
 |---|---|---|
-| `xanalyzer-analyze` | **入口**：拿到样本要端到端出结论 | `xa pipeline` → 读 `stopped_at` → `xa report` |
-| `xanalyzer-triage` | 新样本、判断格式/架构/是否加壳 | `xa init/triage/route/strings` |
-| `xanalyzer-unpack-vmp` | triage 路由为 VMP | `xa unpack --tool vmp` → `xa fd` |
-| `xanalyzer-unpack-themida` | triage 路由为 Themida/WinLicense | `xa unpack --tool themida` → `xa fd` |
-| `xanalyzer-devirt-tvm` | 样本含 `.tvm0` | `xa devirt scan/run/verify` |
-| `xanalyzer-native-decompile` | 已脱壳 PE/ELF：x86-64 走 fast-decomp，PE32 走 Ghidra | `xa fd open/info/decompile/xrefs` |
-| `xanalyzer-emulation` | 需要观察函数行为或做 oracle 对比 | `xa emu run/diff` |
-| `xanalyzer-apk` | APK/DEX 目标 | `xa apk recon/extract/decompile/findrefs` |
-| `xanalyzer-yara` | 需要固化并校验打击特征 | `xa yara suggest/compile/scan/validate` |
+| `SKILL.md` | 任何样本，入口 | `xa pipeline` → 读 `stopped_at` → `xa report` |
+| `triage.md` | 新样本、判断格式/架构/是否加壳、读 §0 | `xa init/triage/route/strings` |
+| `unpack-vmp.md` | 路由 VMP 或 `generic-packer` 试用 | `xa unpack --tool vmp` → `xa fd` |
+| `unpack-themida.md` | 路由 Themida/WinLicense | `xa unpack --tool themida` → `vms.json` |
+| `devirt-tvm.md` | 样本含 `.tvm0` | `xa devirt scan/run/verify` |
+| `native-decompile.md` | 已脱壳 PE/ELF：x86-64 走 fast-decomp，PE32 走 Ghidra | `xa fd open/info/decompile/xrefs` |
+| `emulation.md` | 观察函数行为或做 oracle 对比 | `xa emu run/diff` |
+| `apk.md` | APK/DEX 目标 | `xa apk recon/extract/decompile/findrefs` |
+| `yara.md` | 固化并校验打击特征 | `xa yara suggest/compile/scan/validate` |
 
 ## 安装
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File scripts/install_skills.ps1 -Check   # 列出现状
+powershell -ExecutionPolicy Bypass -File scripts/install_skills.ps1 -Check   # 列出现状与待清理的旧 skill
 powershell -ExecutionPolicy Bypass -File scripts/install_skills.ps1          # 安装到 ~/.omp/agent/skills
 powershell -ExecutionPolicy Bypass -File scripts/install_skills.ps1 -Force   # 覆盖已存在目录
 ```
 
-只复制 `xanalyzer-*` 目录，不动其它 skill。目标默认 `$HOME\.omp\agent\skills`。
+只复制 `skills/xanalyzer*`，不动其它 skill。安装时会删除目标目录里旧的顶层 `xanalyzer-*` skill（旧的 9 个入口），避免旧触发词继续生效。
 
 ## 与本机其它 skill 的边界
 
-- x86/ARM64 原生反编译、内核驱动、DMA 研究：交给 `ida-cheat-analyze` / `ghidra-cheat-analyze` / `binary-ninja-cheat-analyze`。
+- x86/ARM64 原生深挖、内核驱动、DMA 研究：交给 `ida-cheat-analyze` / `ghidra-cheat-analyze` / `binary-ninja-cheat-analyze`。
 - VMP 完整 VM 还原（虚拟化函数级）：交给 `vmp-restore`。
-- Android 样本的通用分析（不止 DEX）：先走本 `xanalyzer-apk`，native `.so` 再交接。
+- Android 样本的通用分析（不止 DEX）：先走 `xanalyzer/references/apk.md`，native `.so` 再交接。
 
 ## 读报告 §0 的口径
 
 `reports/report.md` §0 有两块能力面：`imports by module`（来自 `artifacts/triage.json` 的 PE 导入表，证明镜像声明依赖哪些 API）和 `string surface`（来自 `artifacts/strings.json`，证据 E-026，补充协议字段、路径、端点与工具名单）。两块都是静态证据：导入表不证明函数被调用，字符串不证明字面量被使用。
 
-权威读法与桶表写在 `skills/xanalyzer-triage/SKILL.md` 的「读 §0 的能力面（导入表为主，字符串补充）」：本 README 只复制 `xanalyzer-*` 目录到 `~/.omp/agent/skills`，不会安装到 agent 能读的位置，所以口径只在那个 SKILL.md 里维护一份；实际输出以 `xa report` 为准。
+权威读法与桶表写在 `skills/xanalyzer/references/triage.md` 的「读 §0 的能力面（导入表为主，字符串补充）」；实际输出以 `xa report` 为准。
 
 ## 共同前提
 

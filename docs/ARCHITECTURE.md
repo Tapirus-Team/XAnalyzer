@@ -30,7 +30,7 @@ flowchart LR
 | 工具适配器 | `tools/*.py`、`toolchain.py` | 只做 argv 构造 → 子进程 → 解析输出/JSON → 规范化错误；不重写工具逻辑 |
 | 能力模块 | `triage/strings/route/unpack/devirt/decompile/emulate/apk/yara_rules/report/pipeline` | 组合适配器、执行硬门禁、写 stage |
 | 接口 | `cli.py`、`mcp_server.py` | `xa` 确定性命令面；`xa-mcp` stdio 协议面 |
-| Skills | `skills/xanalyzer-*/SKILL.md` | 工作流、门禁解释与交接边界 |
+| Skills | `skills/xanalyzer/SKILL.md` + `references/*.md` | 入口与路由分支在 SKILL.md；阶段工作流、门禁解释与交接边界在 references，按需加载 |
 
 `toolchain.py` 的 `features` 决定能力是否开放：`native_decompile`、`emu_pe`、`pe_unpack_vmp`、`pe_unpack_themida`、`tvm_devirt`、`android`、`yara`。required 工具（`fast-decomp`、`xa-emu`、`yara_x`、Python 依赖）缺失时 `xa doctor` 退出 1；optional 工具缺失只把对应能力置 false，相关 stage 记 `NOT_RUN`。
 

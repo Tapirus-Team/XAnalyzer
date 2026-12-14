@@ -5,20 +5,18 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-import pytest
-
 ROOT = Path(__file__).resolve().parents[1]
-SKILLS = sorted((ROOT / "skills").glob("xanalyzer-*"))
-EXPECTED = {
-    "xanalyzer-analyze",
-    "xanalyzer-triage",
-    "xanalyzer-unpack-vmp",
-    "xanalyzer-unpack-themida",
-    "xanalyzer-devirt-tvm",
-    "xanalyzer-native-decompile",
-    "xanalyzer-emulation",
-    "xanalyzer-apk",
-    "xanalyzer-yara",
+SKILL = ROOT / "skills" / "xanalyzer"
+REFERENCES = sorted((SKILL / "references").glob("*.md"))
+EXPECTED_REFERENCES = {
+    "apk",
+    "devirt-tvm",
+    "emulation",
+    "native-decompile",
+    "triage",
+    "unpack-themida",
+    "unpack-vmp",
+    "yara",
 }
 
 
@@ -34,37 +32,52 @@ def _frontmatter(path: Path) -> dict[str, str]:
     return fields
 
 
-def test_all_skills_present():
-    assert {path.name for path in SKILLS} == EXPECTED
+def test_single_entry_skill():
+    present = sorted(path.name for path in (ROOT / "skills").glob("xanalyzer*"))
+    assert present == ["xanalyzer"]
 
 
-@pytest.mark.parametrize("skill", SKILLS, ids=lambda path: path.name)
-def test_frontmatter_and_structure(skill: Path):
-    fields = _frontmatter(skill / "SKILL.md")
-    assert fields.get("name") == skill.name
+def test_frontmatter_and_structure():
+    fields = _frontmatter(SKILL / "SKILL.md")
+    assert fields.get("name") == "xanalyzer"
     description = fields.get("description", "")
     assert len(description) >= 20, "description must say when to use the skill"
     assert "使用" in description or "when" in description.lower()
 
-    text = (skill / "SKILL.md").read_text(encoding="utf-8")
-    headings = re.findall(r"^## (.+)$", text, re.M)
+    text = (SKILL / "SKILL.md").read_text(encoding="utf-8")
+    headings = re.findall(r"^## (.+)$", text, re.MULTILINE)
     assert len(headings) >= 3, headings
-    assert "门禁" in headings
+    assert any("门禁" in heading for heading in headings), headings
     assert "NOT_RUN" in text
     assert "xa " in text
 
 
-def test_readme_lists_every_skill():
+def test_references_are_listed_and_complete():
+    assert {path.stem for path in REFERENCES} == EXPECTED_REFERENCES
+    entry = (SKILL / "SKILL.md").read_text(encoding="utf-8")
+    for name in EXPECTED_REFERENCES:
+        assert f"references/{name}.md" in entry
+    for path in REFERENCES:
+        text = path.read_text(encoding="utf-8")
+        assert not text.startswith("---\n"), f"{path} must not carry skill frontmatter"
+        assert "门禁" in text
+        assert "NOT_RUN" in text
+        assert "xa " in text
+
+
+def test_readme_lists_every_entry():
     text = (ROOT / "skills" / "README.md").read_text(encoding="utf-8")
-    for name in EXPECTED:
-        assert f"`{name}`" in text
+    assert "`xanalyzer`" in text
+    for name in EXPECTED_REFERENCES:
+        assert f"`{name}.md`" in text
 
 
 def test_install_scripts_expose_check_and_dry_run():
     skills_ps1 = (ROOT / "scripts" / "install_skills.ps1").read_text(encoding="utf-8")
     assert "[switch]$Check" in skills_ps1
     assert "[switch]$Force" in skills_ps1
-    assert "xanalyzer-*" in skills_ps1
+    assert 'Where-Object { $_.Name -like "xanalyzer*" }' in skills_ps1
+    assert "legacy" in skills_ps1.lower()
 
     mcp_ps1 = (ROOT / "scripts" / "install_mcp.ps1").read_text(encoding="utf-8")
     assert "[switch]$DryRun" in mcp_ps1

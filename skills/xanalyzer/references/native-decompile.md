@@ -1,8 +1,3 @@
----
-name: xanalyzer-native-decompile
-description: 用 fast-decomp 对已脱壳的 x86-64 PE/ELF 做会话式反编译、反汇编、交叉引用、全局/字符串/虚表查询与注释回写。当需要可读伪 C、调用关系或为下一阶段定位函数时使用。触发词：fast-decomp、xa fd、原生反编译、伪代码、交叉引用、函数列表。
----
-
 # 原生反编译（fast-decomp）
 
 ## 概述
@@ -82,7 +77,7 @@ uv run xa fd open      --ws <ws> --jobs 4 --json           # 并行反编译线�
 - 大程序冷启动可能 20s+；MCP 侧超时不低于 600s。
 - `annotate` 需要 JSONL 记录文件（`--records`）；`--param record=` 只适合单条。
 - 会话 token 是项目变更计数，`changes_since` 用它做增量读取。
-- 解释“哪个函数在干活”时先看 `reports/report.md` §0：`imports by module` 给出镜像声明依赖的 API（`KERNEL32.dll` 的 `OpenProcess`、`WINHTTP.dll` 的 `WinHttpSendRequest`），`string surface` 补充字符串里出现的名字、路径与端点。导入表只证明声明依赖、字符串只证明字面量存在，都不证明被调用；读法见 `skill://xanalyzer-triage` 的「读 §0 的能力面（导入表为主，字符串补充）」。
+- 解释“哪个函数在干活”时先看 `reports/report.md` §0：`imports by module` 给出镜像声明依赖的 API（`KERNEL32.dll` 的 `OpenProcess`、`WINHTTP.dll` 的 `WinHttpSendRequest`），`string surface` 补充字符串里出现的名字、路径与端点。导入表只证明声明依赖、字符串只证明字面量存在，都不证明被调用；读法见 `skill://xanalyzer/references/triage.md` 的「读 §0 的能力面（导入表为主，字符串补充）」。
 
 ## 交付物
 

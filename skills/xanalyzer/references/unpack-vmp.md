@@ -1,8 +1,3 @@
----
-name: xanalyzer-unpack-vmp
-description: 用 vmp-unpack 对 VMProtect 样本做模拟执行脱壳、IAT 恢复与 dump 校验，并把 x64 dump 接到 fast-decomp。当 triage 报告 VMP/.vmp0 保护、需要拿到可反编译的原始入口代码时使用。触发词：VMP 脱壳、vmprotect unpack、xa unpack vmp、dump 校验。
----
-
 # VMP 脱壳（vmp-unpack）
 
 ## 概述
