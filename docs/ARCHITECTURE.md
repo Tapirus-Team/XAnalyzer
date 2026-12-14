@@ -28,11 +28,11 @@ flowchart LR
 | --- | --- | --- |
 | Workspace/Manifest | `workspace.py`、`stages.py`、`util.py`、`errors.py`、`config.py` | 样本副本、stage 追加、artifact 哈希、原子写、路径/配置解析 |
 | 工具适配器 | `tools/*.py`、`toolchain.py` | 只做 argv 构造 → 子进程 → 解析输出/JSON → 规范化错误；不重写工具逻辑 |
-| 能力模块 | `triage/strings/route/unpack/devirt/decompile/emulate/apk/yara_rules/report/pipeline` | 组合适配器、执行硬门禁、写 stage |
+| 能力模块 | `triage/strings/route/unpack/devirt/decompile/emulate/unicorn_engine/apk/yara_rules/report/pipeline` | 组合适配器、执行硬门禁、写 stage；`emulate` 在 xa-emu 与 unicorn 间分派 |
 | 接口 | `cli.py`、`mcp_server.py` | `xa` 确定性命令面；`xa-mcp` stdio 协议面 |
 | Skills | `skills/xanalyzer/SKILL.md` + `references/*.md` | 入口与路由分支在 SKILL.md；阶段工作流、门禁解释与交接边界在 references，按需加载 |
 
-`toolchain.py` 的 `features` 决定能力是否开放：`native_decompile`、`emu_pe`、`pe_unpack_vmp`、`pe_unpack_themida`、`tvm_devirt`、`android`、`yara`。required 工具（`fast-decomp`、`xa-emu`、`yara_x`、Python 依赖）缺失时 `xa doctor` 退出 1；optional 工具缺失只把对应能力置 false，相关 stage 记 `NOT_RUN`。
+`toolchain.py` 的 `features` 决定能力是否开放：`native_decompile`、`emu_pe`、`emu_unicorn`、`pe_unpack_vmp`、`pe_unpack_themida`、`tvm_devirt`、`android`、`yara`。required 工具（`fast-decomp`、`xa-emu`、`yara_x`、Python 依赖）缺失时 `xa doctor` 退出 1；optional 工具缺失只把对应能力置 false，相关 stage 记 `NOT_RUN`。
 
 ## 2. workspace 布局
 
@@ -135,7 +135,7 @@ stage 记录字段：`id`、`status`、`tool`、`tool_version`、`started_at`、
 ## 5. 信任边界
 
 - **样本不可信**：`Workspace.create` 复制样本到 `sample/`，`Workspace.open` 每次重算 SHA256，不一致抛 `GateError("sample.hash")`；全流程只读使用副本，不写回、不覆盖。
-- **默认不执行原始样本**：静态解析 + x86rc-emu 模拟 + tvm-recover 解释器。唯一 host execution 是 `xa devirt verify`：`write-devirt.ps1` 的 `miniload`/`diff_payload` 会运行**打过补丁的镜像**，必须 `--allow-host-exec` 或 `XA_ALLOW_HOST_EXEC=1`，否则 stage 记 `not_run`（gate `devirt.host_exec`）。
+- **默认不执行原始样本**：静态解析 + 进程内模拟（xa-emu / unicorn）+ tvm-recover 解释器。唯一 host execution 是 `xa devirt verify`：`write-devirt.ps1` 的 `miniload`/`diff_payload` 会运行**打过补丁的镜像**，必须 `--allow-host-exec` 或 `XA_ALLOW_HOST_EXEC=1`，否则 stage 记 `not_run`（gate `devirt.host_exec`）。
 - **子进程**：`util.run_process` 只接受 argv 数组，不经 shell；cwd 显式给定（`unthemidator` 用 exe 目录，`tvm` 用 `engine/`，`vmp-unpack` 用 stage 目录）。
 - **输出落点**：`ensure_under` 拒绝绝对路径与 `..`；APK ZIP 条目做路径净化（丢弃 `..`、替换 `<>:"|?*` 与控制字符），DEX 类名转路径后同样校验，失败计入 `skipped_unsafe`；样本文件名 `safe_name` 化，保证 3rdparty 工具不遇到非 ASCII 路径。
 - **协议隔离**：`fast-decomp serve` 的 stdout 是 JSONL 协议，只把 stderr 写日志；`xa-mcp` 的 stdout 只承载 MCP 协议，日志走 stderr 与 workspace。

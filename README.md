@@ -18,7 +18,8 @@ uv run xa doctor --json
 | feature | 依赖 | 缺失时 |
 |---|---|---|
 | `native_decompile` | `bin/fast-decomp.exe` | 原生 stage 记 NOT_RUN |
-| `emu_pe` | `bin/xa-emu.exe` + catalog | PE 模拟记 NOT_RUN（code 模式仍可用） |
+| `emu_pe` | `bin/xa-emu.exe` + catalog | xa-emu 的 PE 模拟不可用（code 模式仍可用），PE32/回退走 unicorn |
+| `emu_unicorn` | `unicorn` Python 绑定 | PE32、`--bits 32` 与 unsupported 回退记 NOT_RUN |
 | `pe_unpack_vmp` | `bin/vmp-unpack.exe` + catalog | VMP stage 记 NOT_RUN |
 | `pe_unpack_themida` | `bin/unthemidator.exe` + catalog | Themida stage 记 NOT_RUN |
 | `tvm_devirt` | `.venvs/tvm`（Python 3.13） | TVM stage 记 NOT_RUN |

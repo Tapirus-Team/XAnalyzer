@@ -15,7 +15,7 @@ skills/xanalyzer/
     unpack-themida.md         # unthemidator
     devirt-tvm.md             # tvm-recover
     native-decompile.md       # fast-decomp / PE32 Ghidra
-    emulation.md              # xa-emu
+    emulation.md              # xa-emu / unicorn
     apk.md                    # rust_ASC
     yara.md                   # yara-x
 ```

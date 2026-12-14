@@ -178,7 +178,7 @@ uv run xa pipeline samples\app.exe --profile tvm --verify --allow-host-exec --js
 | `xa_report` | `xa report` |
 | `xa_pipeline` | `xa pipeline` |
 
-MCP 参数名是 `ws_path`（不是 `--ws`）。`xa_fd` 的 op 受 `fastdecomp.OPS` 限制，项目检查用 `project_check`/`project_status`，没有 `check`。`xa_emu` 在 MCP 入口先检查 `features.emu_pe`，code-only 构建直接返回 `emu.pe_unavailable`。`xa_yara_scan` 默认扫描活动样本。
+MCP 参数名是 `ws_path`（不是 `--ws`）。`xa_fd` 的 op 受 `fastdecomp.OPS` 限制，项目检查用 `project_check`/`project_status`，没有 `check`。`xa_emu` 在 MCP 入口按 `engine`/`mode` 检查后端：`auto` 下 PE 有 xa-emu 或 unicorn 即放行，显式 `unicorn` 要求 `features.emu_unicorn`，显式 `xa-emu` 的 PE 仍要求 `features.emu_pe`。`xa_yara_scan` 默认扫描活动样本。
 
 ## 8. NOT_RUN
 

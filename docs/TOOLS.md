@@ -12,14 +12,15 @@ powershell -ExecutionPolicy Bypass -File scripts/build_tools.ps1 -Rebuild   # �
 | feature | 依赖 | 缺失后果 |
 | --- | --- | --- |
 | `native_decompile` | `bin/fast-decomp.exe` | `decompile:open` 记 NOT_RUN |
-| `emu_pe` | `bin/xa-emu.exe` 且 `--capabilities --json` 返回 `pe=true` | PE 模拟不可用，code 模式仍可用 |
+| `emu_pe` | `bin/xa-emu.exe` 且 `--capabilities --json` 返回 `pe=true` | xa-emu 的 PE 模拟不可用，code 模式仍可用 |
+| `emu_unicorn` | Python 包 `unicorn` | PE32、`--bits 32` 与 xa-emu `unsupported` 回退记 NOT_RUN |
 | `pe_unpack_vmp` | `bin/vmp-unpack.exe` + `3rdparty/vmp-lazy-unpack/catalog/{catalog.json,ntdll.dll}` | `unpack.vmp_unavailable` |
 | `pe_unpack_themida` | `bin/unthemidator.exe` 且其目录下有 `catalog.json`、`catalog_32.json` | `unpack.themida_unavailable` |
 | `tvm_devirt` | `.venvs/tvm` 能 import `capstone`、`llvmlite` | TVM stage 记 NOT_RUN |
 | `android` | `bin/rust_ASC.exe` | `apk.unavailable` |
 | `yara` | Python 包 `yara-x` | `xa doctor` required 检查失败；编译阶段报 `yara_x missing` |
 
-required：`fast-decomp`、`xa-emu`、`yara-x`、Python 依赖（`lief`、`capstone`、`mcp`、`yara_x`）。optional：`rust_ASC`、`vmp-unpack`、`unthemidator`、`tvm-python`；`xa doctor --strict` 时 optional 缺失也退出 1。
+required：`fast-decomp`、`xa-emu`、`yara-x`、Python 依赖（`lief`、`capstone`、`mcp`、`yara_x`、`unicorn`）。optional：`rust_ASC`、`vmp-unpack`、`unthemidator`、`tvm-python`；`xa doctor --strict` 时 optional 缺失也退出 1。
 
 ## 1. fast-decomp
 
@@ -113,15 +114,17 @@ required：`fast-decomp`、`xa-emu`、`yara-x`、Python 依赖（`lief`、`capst
   - YARA-X 与旧 YARA 语法有差异，只用 `rules/protectors.yara` 与生成模板里的保守语法（字符串、hex、`uint16/uint32`、`of them`）。
 - 门禁：`yara.features`（draft 至少有 1 条规则且编译通过；没有独特候选时为空 draft → `partial`）、`yara.compile`、`yara.validate`（命中目标 + baseline 0 命中）。APK 工作区用 DEX 守卫，目标为提取的 `classes*.dex`。
 
-## 8. xa-emu
+## 8. 模拟（xa-emu / unicorn）
 
+- 双后端：`xa-emu`（Rust/x86rc-emu，x86-64，整数指令）与 `unicorn`（Python 绑定，x86 32/64，支持 SSE 等）。`xa emu --engine auto|xa-emu|unicorn`：PE32、`--bits 32`、以及 xa-emu 报 `unsupported`/不可用时走 unicorn；其余走 xa-emu。强制 xa-emu 不回退，且 `--bits 32` 直接报 `emu.arch`；stage 的 `data.engine`/`data.fallback_from` 记录实际后端与回退来源。
+- 以下 xa-emu 细节仍适用于默认后端。unicorn 的 PE 映射在 preferred image base，导入槽写合成 stub（`xor eax,eax; ret`），不处理重定位/TLS；32 位参数按 cdecl 压栈，64 位与 xa-emu 相同；32 位 trace 用 `eip` 字段，64 位用 `rip`。
 - 构建：`cargo build --release`（`tools/xa-emu`）；`pe` 是默认 feature 并依赖 `vmp-unpack`，构建失败时回退 `cargo build --release --no-default-features`（code-only，`features.emu_pe=false`）。
 - 命令面：`xa-emu run --image <pe> [...]`、`xa-emu run --code <bin> --base <addr> [...]`、`xa-emu --version`、`xa-emu --capabilities [--json]`（输出 `{"code":true,"pe":<bool>}`）。
 - 选项：`--start/--until/--arg/--reg NAME=VALUE/--stack/--max-steps/--timeout-ms/--trace FILE/--dump FILE/--watch-writes/--watch-regs NAME,.../--reads FILE/--writes FILE/--json`；默认 1,000,000 步、10s、trace 上限 2,000,000 条、写记录 100,000 条、栈 dump 上限 1MB、最多 16 个 `--arg`。
 - `--watch-regs r9,r10`：每条 trace 记录带上这些寄存器在该指令执行前的值（`{"seq","rip","len","bytes","regs":{...}}`）；名字来自 `BIT64.gpr`（16 个通用寄存器 + `rip`），额外支持 `eflags`/`rflags`（`Register::Eflags`，CF=bit0、ZF=bit6、SF=bit7、OF=bit11）。不带该参数时 trace 保持旧形状（不写 `regs` 字段）。用于定位 VM 解释器的 IP/SP/密钥寄存器，例如 `xa emu run --ws <ws> --mode pe --start <OEP> --watch-regs r9,r10 --json` 后按 `jmp rsi` 的下一跳取出 `regs.r9`，即 VM 字节码指针。
 - `--reads FILE` / `--writes FILE`：把每次内存读/写落成 JSONL（`{"seq","address","size","value"}`，读的 `value` 是实际读出的字节（hex、空格分隔），`size` 是访问宽度、`len` 是 `value` 里实际捕获的字节数（≤ 64；两者不等即发生截断），写的 `value` 是整数；引擎对 Read 回调传的 `value` 恒为 0，故读值在 hook 内用 `mem_read` 取），读上限 2,000,000 条、写上限 100,000 条，超过静默截断；`--writes` 等价于 `--watch-writes` 并落盘。`r9`(=VM ip) 窗口内的读记录给出每条 VM 指令读取的记录字节，`r9` 到下一次分派的增量即指令长度。
-- PE 模式（`xa emu --mode pe` / `xa-emu run --image`）：起始默认 `env.entry`，`--start` 小于 image_base 时按 RVA（`image_base + value`）处理；前 4 个 `--arg` 写 `Rcx/Rdx/R8/R9`，第 5+ 个写 `rsp+0x28+8*i`；`--reg` 在参数之后写入，可覆盖参数寄存器；PE32 返回 `emu.arch`，`.sys` 返回 `emu.kernel_unsupported`；imports 映射到 vmp-unpack catalog 的合成 stub，不是真实 WinAPI。
-- code 模式（`xa emu --mode code` / `xa-emu run --code --base`）：栈基址 `0x5000_0000`，`rsp` 取栈顶下方 0x1000，`[rsp]` 写 sentinel `0xDEADBEEFDEADBEEF`；只接受 `--reg`，`--arg` 报用法错误。
+- PE 模式（`xa emu --mode pe` / `xa-emu run --image`）：起始默认 `env.entry`，`--start` 小于 image_base 时按 RVA（`image_base + value`）处理；前 4 个 `--arg` 写 `Rcx/Rdx/R8/R9`，第 5+ 个写 `rsp+0x28+8*i`；`--reg` 在参数之后写入，可覆盖参数寄存器；PE32 由 unicorn 后端处理，非 x86 返回 `emu.arch`，`.sys` 返回 `emu.kernel_unsupported`；imports 映射到合成 stub，不是真实 WinAPI。
+- code 模式（`xa emu --mode code` / `xa-emu run --code --base`）：`--bits` 默认 64；32 位由 unicorn 后端处理。栈基址 `0x5000_0000`，`rsp` 取栈顶下方 0x1000，`[rsp]` 写 sentinel；只接受 `--reg`，`--arg` 报用法错误。
 - `stop_reason`：
 
 | 取值 | 含义 | xa-emu 退出码 | `emu:run` 门禁 |
@@ -136,7 +139,9 @@ required：`fast-decomp`、`xa-emu`、`yara-x`、Python 依赖（`lief`、`capst
 | `syscall`/`interrupt` | 执行到系统调用/中断 | 1 | `fail` |
 | `error` | 其它错误（导入缺失、PE 不可用等） | 1；`emu.arch`/`emu.kernel_unsupported`/`emu.io`/`emu.parse` 为 2 | `fail` |
 
-包装层：`xa emu run` 记录 `emu:run`，gate 为 `emu.run`；`xa emu diff` 同样记录在 `emu:run` 下，gate 为 `emu.diff`，只有两边都 `exit` 才可能 `matches`，`--compare-stack` 时才比较栈 dump 哈希。CLI 退出码：`exit` → 0；`invalid`/`unsupported` → 3；其它失败 → 1。`diff` 的任一侧硬失败（`invalid`/`unsupported`/`syscall`/`interrupt`/`error`）记 `failed`，只有 `limit`/`timeout` 这类提前停止才记 `partial`。MCP 的 `xa_emu` 先检查 `features.emu_pe`，不可用返回 `emu.pe_unavailable`。产物在 `artifacts/emu/<run-id>/{result.json,trace.jsonl,memory.bin}`，请求时另加 `reads.jsonl` / `writes.jsonl`。
+- unicorn 后端使用同一组 `stop_reason` 与退出码：`exit` 0，`invalid`/`unsupported` 3，其余 1；SSE/x87/AVX 通常可执行，不再触发 `unsupported`。PE 位数与 `--bits` 冲突报 `emu.arch`（not_run）。
+
+包装层：`xa emu run` 记录 `emu:run`，gate 为 `emu.run`；`xa emu diff` 同样记录在 `emu:run` 下，gate 为 `emu.diff`，只有两边都 `exit` 才可能 `matches`，`--compare-stack` 时才比较栈 dump 哈希。CLI 退出码：`exit` → 0；`invalid`/`unsupported` → 3；其它失败 → 1。`diff` 的任一侧硬失败（`invalid`/`unsupported`/`syscall`/`interrupt`/`error`）记 `failed`，只有 `limit`/`timeout` 这类提前停止才记 `partial`。MCP 的 `xa_emu` 先按 `engine`/`mode` 检查后端（`auto` 下 PE 有 xa-emu 或 unicorn 即放行）；产物在 `artifacts/emu/<run-id>/{result.json,trace.jsonl,memory.bin}`，请求时另加 `reads.jsonl` / `writes.jsonl`。
 
 ## 9. 环境变量与样本门控
 
