@@ -117,7 +117,7 @@ required：`fast-decomp`、`xa-emu`、`yara-x`、Python 依赖（`lief`、`capst
 ## 8. 模拟（xa-emu / unicorn）
 
 - 双后端：`xa-emu`（Rust/x86rc-emu，x86-64，整数指令）与 `unicorn`（Python 绑定，x86 32/64，支持 SSE 等）。`xa emu --engine auto|xa-emu|unicorn`：PE32、`--bits 32`、以及 xa-emu 报 `unsupported`/不可用时走 unicorn；其余走 xa-emu。强制 xa-emu 不回退，且 `--bits 32` 直接报 `emu.arch`；stage 的 `data.engine`/`data.fallback_from` 记录实际后端与回退来源。
-- 以下 xa-emu 细节仍适用于默认后端。unicorn 的 PE 映射在 preferred image base，导入槽写合成 stub（`xor eax,eax; ret`），不处理重定位/TLS；32 位参数按 cdecl 压栈，64 位与 xa-emu 相同；32 位 trace 用 `eip` 字段，64 位用 `rip`。
+- 以下 xa-emu 细节仍适用于默认后端。unicorn 的 PE 映射在 preferred image base，导入槽写合成 stub（`xor eax,eax` + `ret`/`ret imm16`）：PE32 常见 stdcall API 按内置参数表清栈，未列入的导入按 0 参处理，可能造成 ESP 偏移；x64 由调用方清栈。不处理重定位/TLS；32 位参数按 cdecl 压栈，64 位与 xa-emu 相同；32 位 trace 用 `eip` 字段，64 位用 `rip`。
 - 构建：`cargo build --release`（`tools/xa-emu`）；`pe` 是默认 feature 并依赖 `vmp-unpack`，构建失败时回退 `cargo build --release --no-default-features`（code-only，`features.emu_pe=false`）。
 - 命令面：`xa-emu run --image <pe> [...]`、`xa-emu run --code <bin> --base <addr> [...]`、`xa-emu --version`、`xa-emu --capabilities [--json]`（输出 `{"code":true,"pe":<bool>}`）。
 - 选项：`--start/--until/--arg/--reg NAME=VALUE/--stack/--max-steps/--timeout-ms/--trace FILE/--dump FILE/--watch-writes/--watch-regs NAME,.../--reads FILE/--writes FILE/--json`；默认 1,000,000 步、10s、trace 上限 2,000,000 条、写记录 100,000 条、栈 dump 上限 1MB、最多 16 个 `--arg`。

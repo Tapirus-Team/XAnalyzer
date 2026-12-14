@@ -25,9 +25,16 @@ XOR_RAX = bytes.fromhex("4831C0C3")
 SSE_MOV_EAX_42 = bytes.fromhex("0F10C0B82A000000C3")
 MARKER = b"XA_UNIQUE_MARKER_7f3c9a1e"
 
+PE32_ENTRY = bytes.fromhex("6A00FF1550204000B82A000000C3")
+# mov ebp, esp; push 0; call [IAT]; mov eax, esp; sub eax, ebp; mov esp, ebp; ret
+# Returns 0 only when the stdcall import stub pops its one argument.
+PE32_STDCALL_ENTRY = bytes.fromhex("89E56A00FF155020400089E029E889ECC3")
 
-def build_pe32() -> bytes:
-    """Minimal PE32 whose entry calls an imported stub, then returns 0x2a."""
+
+def build_pe32(entry: bytes = PE32_ENTRY) -> bytes:
+    """Minimal PE32 whose entry calls the imported NtClose stub."""
+    if len(entry) > 0x200:
+        raise ValueError("PE32 entry code does not fit .text")
     buf = bytearray(0x600)
     buf[0:2] = b"MZ"
     struct.pack_into("<I", buf, 0x3C, 0x40)
@@ -62,8 +69,8 @@ def build_pe32() -> bytes:
     buf[sections + 40:sections + 80] = struct.pack(
         "<8sIIIIIIHHI", b".idata\0\0", 0x200, 0x2000, 0x200, 0x400, 0, 0, 0, 0, 0xC0000040
     )
-    # call [0x402050] (the IAT slot); mov eax, 0x2a; ret
-    buf[0x200:0x200 + 12] = bytes.fromhex("FF1550204000B82A000000C3")
+    # call [0x402050] (the IAT slot)
+    buf[0x200:0x200 + len(entry)] = entry
     struct.pack_into("<IIIII", buf, 0x400, 0x2040, 0, 0, 0x2060, 0x2050)
     struct.pack_into("<II", buf, 0x400 + 0x40, 0x2070, 0)
     struct.pack_into("<II", buf, 0x400 + 0x50, 0x2070, 0)
@@ -81,6 +88,7 @@ def main() -> int:
     (FIXTURES / "xor_rax.bin").write_bytes(XOR_RAX)
     (FIXTURES / "mov_eax_42_sse.bin").write_bytes(SSE_MOV_EAX_42)
     (FIXTURES / "pe32-synthetic.exe").write_bytes(build_pe32())
+    (FIXTURES / "pe32-stdcall.exe").write_bytes(build_pe32(PE32_STDCALL_ENTRY))
 
     if not PE_GNU.is_file():
         print(f"missing upstream fixture: {PE_GNU}", file=sys.stderr)

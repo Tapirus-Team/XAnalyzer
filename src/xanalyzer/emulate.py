@@ -435,7 +435,10 @@ def _pick_engine(ws: Workspace, tc: Toolchain, *, engine: str, mode: str, bits: 
                     code="emu.unicorn_missing",
                 )
             return "unicorn"
-        return "xa-emu" if _xaemu_ready(tc) else "unicorn"
+        if _xaemu_ready(tc):
+            return "xa-emu"
+        _require_unicorn()
+        return "unicorn"
     if mode != "pe":
         return "xa-emu"
     image_bits = _pe_target(ws)

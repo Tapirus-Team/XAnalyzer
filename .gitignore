@@ -18,6 +18,7 @@ tests/fixtures/xor_rax.bin
 tests/fixtures/pe-gnu-marker.exe
 tests/fixtures/fake_pe_*.exe
 tests/fixtures/pe32-synthetic.exe
+tests/fixtures/pe32-stdcall.exe
 3rdparty/
 tools/ghidra/
 tools/jdk/

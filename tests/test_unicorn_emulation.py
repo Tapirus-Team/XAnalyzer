@@ -123,7 +123,9 @@ def test_auto_falls_back_when_xaemu_reports_unsupported(ws, toolchain):
     assert result["result"]["return_value"] == "0x2a"
     record = ws.latest("emu:run")
     assert record["tool"] == "unicorn"
+    assert record["data"]["engine"] == "unicorn"
     assert record["data"]["fallback_from"] == "xa-emu:unsupported"
+    assert "fallback from xa-emu:unsupported" in record["summary"]
 
 
 def test_explicit_xaemu_keeps_the_unsupported_result(ws, toolchain):
@@ -184,6 +186,52 @@ def test_sys_images_are_rejected(tmp_path):
             writes_path=None,
         )
     assert exc.value.code == "emu.kernel_unsupported"
+
+
+def test_pe32_stdcall_import_pops_argument(tmp_path, toolchain):
+    workspace = Workspace.create(FIXTURES / "pe32-stdcall.exe", tmp_path / "ws")
+    triage.run(workspace)
+
+    result = emulate.run(workspace, mode="pe", engine="auto", max_steps=20, toolchain=toolchain)
+
+    assert result["engine"] == "unicorn"
+    assert result["result"]["stop_reason"] == "exit"
+    assert result["result"]["return_value"] == "0x0"
+
+
+def test_dump_below_stack_base_is_empty(ws, toolchain):
+    result = emulate.run(
+        ws,
+        mode="code",
+        code=FIXTURES / "mov_rax_42.bin",
+        base=0x1000,
+        regs={"rsp": 0x2000},
+        dump=True,
+        engine="unicorn",
+        max_steps=10,
+        toolchain=toolchain,
+    )
+
+    assert result["result"]["stop_reason"] == "error"
+    assert result["result"]["dump_start"] == "0x2000"
+    dump = ws.root / f"artifacts/emu/{result['run_id']}/memory.bin"
+    assert dump.read_bytes() == b""
+
+
+def test_code64_requires_unicorn_when_xaemu_is_missing(ws, toolchain, monkeypatch):
+    monkeypatch.setattr(emulate, "_xaemu_ready", lambda tc: False)
+    monkeypatch.setattr(emulate, "_unicorn_available", lambda: False)
+
+    with pytest.raises(GateError) as exc:
+        emulate.run(
+            ws,
+            mode="code",
+            code=FIXTURES / "mov_rax_42.bin",
+            base=0x1000,
+            engine="auto",
+            toolchain=toolchain,
+        )
+    assert exc.value.code == "emu.unicorn_missing"
 
 
 def test_explicit_xaemu_rejects_32bit_code(ws, toolchain):

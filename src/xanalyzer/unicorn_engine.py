@@ -51,7 +51,10 @@ STACK_BASE = 0x6000_0000
 STACK_SIZE = 0x20_0000
 CODE_STACK_BASE = 0x5000_0000
 CODE_STACK_MIN = 0x10000
-STUB_BASE = 0x7FFF_0000
+STUB_BASE = 0x7FF0_0000
+STUB_SIZE = 0x10000
+STUB_STRIDE = 8
+MAX_STUBS = STUB_SIZE // STUB_STRIDE
 SENTINEL_32 = 0x7FFF_1000
 SENTINEL_64 = 0x7FF9_0000_1000
 CODE_SENTINEL_32 = 0xDEAD_BEEF
@@ -59,6 +62,28 @@ CODE_SENTINEL_64 = 0xDEAD_BEEF_DEAD_BEEF
 MAX_IMAGE = 0x1000_0000
 MASK32 = 0xFFFF_FFFF
 MASK64 = 0xFFFF_FFFF_FFFF_FFFF
+
+# PE32 imports are stdcall: the callee must pop its arguments. Only common
+# APIs are listed; unknown imports use a zero-argument stub.
+_STDCALL_ARGC = {
+    "NtClose": 1,
+    "CloseHandle": 1,
+    "VirtualAlloc": 4,
+    "VirtualFree": 3,
+    "VirtualProtect": 4,
+    "LoadLibraryA": 1,
+    "LoadLibraryW": 1,
+    "GetProcAddress": 2,
+    "GetModuleHandleA": 1,
+    "GetModuleHandleW": 1,
+    "Sleep": 1,
+    "ExitProcess": 1,
+    "ReadFile": 5,
+    "WriteFile": 5,
+    "CreateFileA": 7,
+    "CreateFileW": 7,
+    "GetLastError": 0,
+}
 
 _GPR32 = (
     ("eax", x86.UC_X86_REG_EAX),
@@ -326,13 +351,19 @@ def _map_pe(path: Path, binary: Any, bits: int, stack: int | None) -> tuple[Uc, 
     if bits == 32 and base + size > 0x1_0000_0000:
         raise XaError("image does not fit in 32-bit memory", code="emu.image_size")
     stack_size = _align(int(stack or STACK_SIZE))
-    if _overlaps(base, _align(size), STACK_BASE, stack_size):
-        raise XaError("image overlaps the emulation stack", code="emu.map")
+    sentinel = SENTINEL_32 if bits == 32 else SENTINEL_64
+    image_size = _align(size)
+    if (
+        _overlaps(base, image_size, STACK_BASE, stack_size)
+        or _overlaps(base, image_size, STUB_BASE, STUB_SIZE)
+        or _overlaps(base, image_size, sentinel, PAGE)
+    ):
+        raise XaError("image overlaps reserved emulation memory", code="emu.map")
 
     data = path.read_bytes()
     uc = Uc(UC_ARCH_X86, UC_MODE_32 if bits == 32 else UC_MODE_64)
     uc.reg_write(x86.UC_X86_REG_EFLAGS, 0x202)
-    uc.mem_map(base, _align(size), UC_PROT_ALL)
+    uc.mem_map(base, image_size, UC_PROT_ALL)
     headers = min(int(binary.optional_header.sizeof_headers), len(data), size)
     if headers:
         uc.mem_write(base, data[:headers])
@@ -346,9 +377,8 @@ def _map_pe(path: Path, binary: Any, bits: int, stack: int | None) -> tuple[Uc, 
         if chunk:
             uc.mem_write(base + rva, chunk)
 
-    uc.mem_map(STUB_BASE, PAGE, UC_PROT_ALL)
+    uc.mem_map(STUB_BASE, STUB_SIZE, UC_PROT_ALL)
     uc.mem_write(STUB_BASE, b"\x31\xc0\xc3")  # xor eax, eax; ret
-    sentinel = SENTINEL_32 if bits == 32 else SENTINEL_64
     uc.mem_map(sentinel, PAGE, UC_PROT_ALL)
     uc.mem_write(sentinel, b"\xcc")
 
@@ -403,8 +433,14 @@ def _patch_imports(uc: Uc, binary: Any, base: int, size: int, bits: int) -> int:
             width = 4 if bits == 32 else 8
             if not (base <= va + width <= base + size):
                 continue
+            if patched >= MAX_STUBS:
+                raise XaError("too many imports for the stub region", code="emu.imports")
+            stub = STUB_BASE + patched * STUB_STRIDE
+            argc = _STDCALL_ARGC.get(str(getattr(entry, "name", "") or ""), 0) if bits == 32 else 0
+            code = b"\x31\xc0" + (b"\xc3" if argc == 0 else b"\xc2" + struct.pack("<H", argc * 4))
+            uc.mem_write(stub, code)
             try:
-                uc.mem_write(va, _pack(STUB_BASE, bits))
+                uc.mem_write(va, _pack(stub, bits))
             except UcError:
                 continue
             patched += 1
@@ -550,15 +586,14 @@ def _uc_error(exc: UcError, pc: int) -> tuple[str, dict[str, Any]]:
 def _dump_stack(uc: Uc, state: _State, path: Path) -> str | None:
     try:
         sp = _read_reg(uc, state.sp_reg, state.mask)
-        low = max(state.stack_base, sp - DUMP_LIMIT)
-        if sp < state.stack_base or sp - low > DUMP_LIMIT:
-            low = state.stack_base
-        blob = bytes(uc.mem_read(low, sp - low))
+        low = min(state.stack_base, sp)
+        start = sp - DUMP_LIMIT if sp - low > DUMP_LIMIT else low
+        blob = bytes(uc.mem_read(start, sp - start)) if start < sp else b""
     except UcError:
         return None
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(blob)
-    return hex(low)
+    return hex(start)
 
 
 def _write_jsonl(path: Path, entries: list[dict[str, Any]]) -> None:
