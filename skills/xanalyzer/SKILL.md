@@ -71,7 +71,7 @@ profile 与路由：`native-x64→native`、`vmp→vmp`、`themida→themida`、
 
 - `needs_human` 只由 **high** 置信度候选（节名 `.vmp0`/`.themida`/`.tvm0`）触发；字符串里出现 "Themida" 只算 `medium`。
 - `xa fd` 按架构分派：x86-64 PE/ELF → fast-decomp（常驻会话，空闲 30 分钟关闭）；PE32 → Ghidra；其它架构报 `native.arch`，交接 `ida-cheat-analyze` / `ghidra-cheat-analyze` / `binary-ninja-cheat-analyze`。
-- 模拟走 `xa emu`（`--engine auto|xa-emu|unicorn`）：PE32 与 `--bits 32` 自动走 unicorn，x86-64 走 xa-emu，xa-emu 报 `unsupported` 时自动回退 unicorn；ARM64 仍记 NOT_RUN。PE32 未知导入会以 `stop_reason=import` 停下，不猜 stdcall 清栈。stage 的 `data.engine` 是实际后端，`fallback_from` 记录回退来源；外部模拟器的结果只能算带外证据。
+- 模拟走 `xa emu`（`--engine auto|xa-emu|unicorn`）：PE32 与 `--bits 32` 自动走 unicorn，x86-64 走 xa-emu，xa-emu 报 `unsupported` 时自动回退 unicorn；ARM64 仍记 NOT_RUN。PE32 未列入参数表的导入按调用点 ESP/清栈指令推断 `argc` 并继续，结果写在 `inferred_imports`；看不清调用点时仍以 `stop_reason=import` 停下。stage 的 `data.engine` 是实际后端，`fallback_from` 记录回退来源；外部模拟器的结果只能算带外证据。
 - YARA 规则必须 ASCII；`validate` 要求目标命中且 baseline 零命中，缺 baseline 等于误报门禁没跑。
 - 失败阶段的 stderr 在 stage 记录的 `error.stderr_tail`，日志路径在 `artifacts[]`；从 `xa status` 或 `manifest.json` 取，不要按固定文件名猜。
 - 在已完成 workspace 上重跑只重跑 `triage`，不会重做脱壳；要重跑整链用新样本路径或 `xa init --force` 另开目录。

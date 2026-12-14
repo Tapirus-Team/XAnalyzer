@@ -378,12 +378,15 @@ def cmd_emu(args: argparse.Namespace) -> int:
         raise XaError("--stack and --reg rsp=... are mutually exclusive", code="cli.args")
     if args.action == "run":
         result = emulate.run(ws, **params)
+        inferred = result["result"].get("inferred_imports") or []
         human = (
             f"stop  : {result['result'].get('stop_reason')} after {result['result'].get('steps')} steps\n"
-            f"rax   : {result['result'].get('return_value')}\n"
+            f"ret   : {result['result'].get('return_value')}\n"
             f"gate  : {result['gate']}\n"
             f"run   : {result['run_id']}"
         )
+        if inferred:
+            human += f"\nimport: {len(inferred)} signature(s) inferred"
         emit(args, {"ok": result["ok"], "ws": str(ws.root), **result}, human)
         if result["ok"]:
             return 0

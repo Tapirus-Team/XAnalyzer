@@ -17,6 +17,12 @@ NEEDED = (
     "pe32-synthetic.exe",
     "pe32-stdcall.exe",
     "pe32-unknown.exe",
+    "pe32-unknown-cdecl.exe",
+    "pe32-unknown-pop.exe",
+    "pe32-unknown-noargs.exe",
+    "pe32-unknown-tail.exe",
+    "pe32-unknown-slot.exe",
+    "pe32-unknown-multi.exe",
 )
 
 

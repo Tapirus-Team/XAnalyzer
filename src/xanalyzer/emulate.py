@@ -365,6 +365,9 @@ def _record_candidate(
         + (f", ret={payload.get('return_value')}" if payload.get("return_value") else "")
         + ("; imports are emulated stubs" if payload.get("imports_emulated") else "")
     )
+    inferred = payload.get("inferred_imports") or []
+    if inferred:
+        summary += f"; {len(inferred)} import signature(s) inferred"
     if fallback_from:
         summary += f" (fallback from {fallback_from})"
     entry = {
@@ -388,6 +391,7 @@ def _record_candidate(
             "engine": engine,
             "bits": candidate.get("bits"),
             "fallback_from": fallback_from,
+            "inferred_imports": inferred,
         },
     }
     stage = ws.record_stage(entry) if record else None

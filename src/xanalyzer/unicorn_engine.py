@@ -11,10 +11,12 @@ import importlib.util
 import json
 import struct
 import time
+from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+import capstone
 import lief
 from unicorn import (
     UC_ARCH_X86,
@@ -62,6 +64,12 @@ CODE_SENTINEL_64 = 0xDEAD_BEEF_DEAD_BEEF
 MAX_IMAGE = 0x1000_0000
 MASK32 = 0xFFFF_FFFF
 MASK64 = 0xFFFF_FFFF_FFFF_FFFF
+HISTORY_LIMIT = 64
+CLEANUP_SCAN = 8
+ARG_SCAN = 16
+MAX_INFERRED_ARGS = 32
+MAX_INFERRED_BYTES = MAX_INFERRED_ARGS * 4
+INFERRED_LIMIT = 32
 
 # PE32 imports are stdcall: the callee must pop its arguments. Only APIs with
 # a verified argument count get a ret imm16 stub; unknown PE32 imports stop
@@ -146,9 +154,11 @@ class _State:
     writes: list[dict[str, Any]] = field(default_factory=list)
     reads: list[dict[str, Any]] = field(default_factory=list)
     interrupted: bool = False
-    stop_imports: dict[int, str] = field(default_factory=dict)
+    unknown_imports: dict[int, str] = field(default_factory=dict)
     import_stop: str | None = None
     import_stop_address: int | None = None
+    history: deque[tuple[int, int, int]] = field(default_factory=lambda: deque(maxlen=HISTORY_LIMIT))
+    inferred_imports: list[dict[str, Any]] = field(default_factory=list)
 
     @property
     def mask(self) -> int:
@@ -219,7 +229,7 @@ def run(
         bits = image_bits
         _validate_watch_regs(watch_regs, bits)
         try:
-            uc, entry, sentinel, stop_imports = _map_pe(target, binary, bits, stack)
+            uc, entry, sentinel, unknown_imports = _map_pe(target, binary, bits, stack)
         except UcError as exc:
             raise XaError(f"cannot map PE image: {exc}", code="emu.map") from exc
         if start is not None:
@@ -245,7 +255,7 @@ def run(
             uc, pc, sentinel = _map_code(Path(code), int(base), bits, stack)
         except UcError as exc:
             raise XaError(f"cannot map code: {exc}", code="emu.map") from exc
-        stop_imports = {}
+        unknown_imports = {}
         _apply_regs(uc, bits, regs)
         stop = int(until) if until is not None else sentinel
         stack_base = CODE_STACK_BASE
@@ -259,7 +269,7 @@ def run(
         watch_regs=watch_regs,
         watch_writes=watch_writes or writes_path is not None,
         capture_reads=reads_path is not None,
-        stop_imports=stop_imports,
+        unknown_imports=unknown_imports,
     )
     _install_hooks(uc, state)
     started = time.monotonic()
@@ -278,8 +288,8 @@ def run(
             error = {
                 "code": "emu.import_unknown",
                 "message": (
-                    f"unknown PE32 import {state.import_stop}; "
-                    "refusing to guess stdcall argument cleanup"
+                    f"cannot infer stack cleanup for PE32 import {state.import_stop}; "
+                    "the return address or call site is unreadable"
                 ),
                 "address": hex(state.import_stop_address or 0),
                 "opcode": None,
@@ -316,6 +326,7 @@ def run(
         "dump": str(dump_path) if dump_path is not None else None,
         "dump_start": None,
         "imports_emulated": mode == "pe" and state.import_stop is None,
+        "inferred_imports": state.inferred_imports,
         "non_deterministic": False,
         "error": error,
     }
@@ -401,12 +412,12 @@ def _map_pe(
     uc.mem_map(sentinel, PAGE, UC_PROT_ALL)
     uc.mem_write(sentinel, b"\xcc")
 
-    stop_imports = _patch_imports(uc, binary, base, size, bits)
+    unknown_imports = _patch_imports(uc, binary, base, size, bits)
     uc.mem_map(STACK_BASE, stack_size, UC_PROT_READ | UC_PROT_WRITE)
     sp = STACK_BASE + stack_size - 0x1000
     uc.mem_write(sp, _pack(sentinel, bits))
     uc.reg_write(state_sp_reg(bits), sp)
-    return uc, base + entry_rva, sentinel, stop_imports
+    return uc, base + entry_rva, sentinel, unknown_imports
 
 
 def _map_code(path: Path, base: int, bits: int, stack: int | None) -> tuple[Uc, int, int]:
@@ -433,12 +444,12 @@ def _map_code(path: Path, base: int, bits: int, stack: int | None) -> tuple[Uc, 
 def _patch_imports(
     uc: Uc, binary: Any, base: int, size: int, bits: int
 ) -> dict[int, str]:
-    stop_imports: dict[int, str] = {}
+    unknown_imports: dict[int, str] = {}
     patched = 0
     try:
         modules = list(binary.imports)
     except Exception:
-        return stop_imports
+        return unknown_imports
     for module in modules:
         try:
             entries = list(module.entries)
@@ -462,7 +473,7 @@ def _patch_imports(
             if bits == 32 and name not in _STDCALL_ARGC:
                 label = name or f"ordinal#{getattr(entry, 'ordinal', '?')}"
                 uc.mem_write(stub, b"\xcc")
-                stop_imports[stub] = label
+                unknown_imports[stub] = label
             else:
                 argc = _STDCALL_ARGC.get(name, 0) if bits == 32 else 0
                 code = b"\x31\xc0" + (b"\xc3" if argc == 0 else b"\xc2" + struct.pack("<H", argc * 4))
@@ -472,7 +483,7 @@ def _patch_imports(
             except UcError:
                 continue
             patched += 1
-    return stop_imports
+    return unknown_imports
 
 
 def _apply_stack_args(uc: Uc, bits: int, args: list[int]) -> None:
@@ -533,12 +544,11 @@ def _install_hooks(uc: Uc, state: _State) -> None:
 
 
 def _on_code(uc: Uc, address: int, size: int, state: _State) -> None:
-    name = state.stop_imports.get(address)
+    name = state.unknown_imports.get(address)
     if name is not None:
-        state.import_stop = name
-        state.import_stop_address = address
-        uc.emu_stop()
+        _resume_unknown_import(uc, address, name, state)
         return
+    state.history.append((address, int(size), _read_reg(uc, state.sp_reg, state.mask)))
     state.steps += 1
     if not state.trace_enabled:
         return
@@ -563,6 +573,242 @@ def _on_code(uc: Uc, address: int, size: int, state: _State) -> None:
     if watched:
         entry["regs"] = watched
     state.trace.append(entry)
+
+
+def _resume_unknown_import(uc: Uc, address: int, name: str, state: _State) -> None:
+    try:
+        esp = _read_reg(uc, state.sp_reg, state.mask)
+        ret = struct.unpack("<I", bytes(uc.mem_read(esp, 4)))[0]
+        if ret == 0 or not _is_call_site(uc, state, esp):
+            raise UcError(UC_ERR_FETCH_UNMAPPED)
+        info = _infer_import(uc, state, name, address, esp, ret)
+    except (UcError, struct.error):
+        state.import_stop = name
+        state.import_stop_address = address
+        uc.emu_stop()
+        return
+    uc.reg_write(x86.UC_X86_REG_EAX, 0)
+    uc.reg_write(x86.UC_X86_REG_EIP, info["ret"])
+    uc.reg_write(x86.UC_X86_REG_ESP, info["esp_after"])
+    key = (info["name"], info["argc"], info["source"])
+    if len(state.inferred_imports) < INFERRED_LIMIT and all(
+        (entry["name"], entry["argc"], entry["source"]) != key
+        for entry in state.inferred_imports
+    ):
+        state.inferred_imports.append(_import_evidence(info))
+
+
+def _is_call_site(uc: Uc, state: _State, esp: int) -> bool:
+    if not state.history:
+        return False
+    address, _size, esp_before = state.history[-1]
+    if esp_before != esp + 4:
+        return False
+    insn = _decode_at(uc, address, _disassembler(state.bits))
+    return bool(insn and insn.group(capstone.CS_GRP_CALL))
+
+
+def _import_evidence(info: dict[str, Any]) -> dict[str, Any]:
+    entry = dict(info)
+    for key in ("ret", "esp_entry", "esp_call", "esp_after"):
+        entry[key] = hex(int(entry[key]))
+    return entry
+
+
+def _infer_import(
+    uc: Uc, state: _State, name: str, stub: int, esp: int, ret: int
+) -> dict[str, Any]:
+    """Infer how a PE32 import cleans its stack from the call site.
+
+    cdecl callers adjust esp after the call; stdcall/implicit-this callers leave
+    it to the callee, so the callee cleanup comes from the bytes the caller
+    pushed or reserved before the call.
+    """
+    caller_cleanup = _caller_cleanup(uc, ret, state.bits)
+    stack_argc, stack_source, confidence = _callee_argc(uc, state, esp)
+    if caller_cleanup is not None:
+        if stack_argc and caller_cleanup == stack_argc * 4:
+            argc = stack_argc
+            confidence = "high"
+        elif stack_argc:
+            argc = min(caller_cleanup // 4, MAX_INFERRED_ARGS)
+            confidence = "medium"
+        else:
+            argc = 0
+            confidence = "medium"
+        source = "caller_cleanup" if stack_argc else "caller_frame"
+        cleanup = 0
+    else:
+        argc = stack_argc
+        source = stack_source
+        cleanup = stack_argc * 4
+    return {
+        "name": name,
+        "stub": hex(stub),
+        "ret": ret,
+        "argc": argc,
+        "cleanup": cleanup,
+        "source": source,
+        "stack_source": stack_source,
+        "confidence": confidence,
+        "caller_cleanup": caller_cleanup or 0,
+        "stack_argc": stack_argc,
+        "esp_entry": esp,
+        "esp_call": esp + 4,
+        "esp_after": esp + 4 + cleanup,
+    }
+
+
+def _callee_argc(uc: Uc, state: _State, esp: int) -> tuple[int, str, str]:
+    history = state.history
+    if len(history) < 2:
+        return 0, "none", "low"
+    call_index = len(history) - 1
+    if history[call_index][2] != esp + 4:
+        return 0, "none", "low"
+    md = _disassembler(state.bits)
+    pushes = 0
+    index = call_index - 1
+    while index >= 0:
+        insn = _decode_at(uc, history[index][0], md)
+        if insn is None or insn.mnemonic != "push":
+            break
+        delta = history[index][2] - history[index + 1][2]
+        pushes += delta if delta > 0 else 4
+        index -= 1
+    if pushes:
+        return min(pushes // 4, MAX_INFERRED_ARGS), "pushes", "high"
+
+    slots = 0
+    reserved = 0
+    for index in range(call_index - 1, max(-1, call_index - 1 - ARG_SCAN), -1):
+        insn = _decode_at(uc, history[index][0], md)
+        if insn is None:
+            break
+        if insn.group(capstone.CS_GRP_CALL) or insn.group(capstone.CS_GRP_RET):
+            break
+        if insn.group(capstone.CS_GRP_JUMP):
+            break
+        if (
+            index == call_index - 1
+            and insn.mnemonic == "sub"
+            and _reg_operand(insn, 0, capstone.x86.X86_REG_ESP)
+        ):
+            value = _imm_operand(insn, 1)
+            if value is not None and value > 0:
+                reserved = max(reserved, min(int(value), MAX_INFERRED_BYTES))
+        slot = _esp_store_disp(insn)
+        if slot is not None:
+            slots = max(slots, min(slot + 4, MAX_INFERRED_BYTES))
+    if slots:
+        return min(slots // 4, MAX_INFERRED_ARGS), "esp_slots", "medium"
+    if reserved:
+        return min(reserved // 4, MAX_INFERRED_ARGS), "sub_esp", "medium"
+    return 0, "none", "low"
+
+
+def _caller_cleanup(uc: Uc, address: int, bits: int) -> int | None:
+    blob = _read_code(uc, address, 64)
+    if not blob:
+        return None
+    md = _disassembler(bits)
+    instructions = list(md.disasm(blob, address))
+    for index, insn in enumerate(instructions[:CLEANUP_SCAN]):
+        if insn.group(capstone.CS_GRP_CALL) or insn.group(capstone.CS_GRP_RET):
+            break
+        if insn.group(capstone.CS_GRP_JUMP):
+            break
+        if insn.mnemonic == "add" and _reg_operand(insn, 0, capstone.x86.X86_REG_ESP):
+            value = _imm_operand(insn, 1)
+            if value is not None and value > 0:
+                return int(value)
+        if insn.mnemonic == "lea" and _reg_operand(insn, 0, capstone.x86.X86_REG_ESP):
+            slot = _esp_mem_disp(insn, 1)
+            if slot is not None and slot > 0:
+                return min(slot, MAX_INFERRED_BYTES)
+        if insn.mnemonic in ("pop", "popad", "popal"):
+            total = 0
+            for item in instructions[index:index + CLEANUP_SCAN]:
+                if item.mnemonic == "pop":
+                    total += 4
+                elif item.mnemonic in ("popad", "popal"):
+                    total += 32
+                else:
+                    break
+            return total or 4
+    return None
+
+
+_DISASM_CACHE: dict[int, capstone.Cs] = {}
+
+
+def _disassembler(bits: int) -> capstone.Cs:
+    md = _DISASM_CACHE.get(bits)
+    if md is None:
+        md = capstone.Cs(
+            capstone.CS_ARCH_X86,
+            capstone.CS_MODE_32 if bits == 32 else capstone.CS_MODE_64,
+        )
+        md.detail = True
+        _DISASM_CACHE[bits] = md
+    return md
+
+
+def _decode_at(uc: Uc, address: int, md: capstone.Cs) -> capstone.CsInsn | None:
+    blob = _read_code(uc, address, 16)
+    if not blob:
+        return None
+    for insn in md.disasm(blob, address):
+        return insn if insn.address == address else None
+    return None
+
+
+def _read_code(uc: Uc, address: int, length: int) -> bytes:
+    chunks: list[bytes] = []
+    remaining = length
+    while remaining > 0:
+        page_left = PAGE - (address & (PAGE - 1))
+        take = min(remaining, page_left)
+        try:
+            chunks.append(bytes(uc.mem_read(address, take)))
+        except UcError:
+            break
+        address += take
+        remaining -= take
+    return b"".join(chunks)
+
+
+def _reg_operand(insn: capstone.CsInsn, index: int, register: int) -> bool:
+    if len(insn.operands) <= index:
+        return False
+    operand = insn.operands[index]
+    return operand.type == capstone.x86.X86_OP_REG and operand.reg == register
+
+
+def _imm_operand(insn: capstone.CsInsn, index: int) -> int | None:
+    if len(insn.operands) <= index:
+        return None
+    operand = insn.operands[index]
+    return int(operand.imm) if operand.type == capstone.x86.X86_OP_IMM else None
+
+
+def _esp_store_disp(insn: capstone.CsInsn) -> int | None:
+    if not insn.operands:
+        return None
+    if not insn.mnemonic.startswith(("mov", "stos", "fst")):
+        return None
+    return _esp_mem_disp(insn, 0)
+
+
+def _esp_mem_disp(insn: capstone.CsInsn, index: int) -> int | None:
+    if len(insn.operands) <= index:
+        return None
+    target = insn.operands[index]
+    if target.type != capstone.x86.X86_OP_MEM:
+        return None
+    if target.mem.base != capstone.x86.X86_REG_ESP or target.mem.index != 0:
+        return None
+    return max(0, int(target.mem.disp))
 
 
 def _on_write(uc: Uc, access: int, address: int, size: int, value: int, state: _State) -> None:

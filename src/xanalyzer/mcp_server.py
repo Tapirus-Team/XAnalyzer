@@ -49,9 +49,12 @@ Rules:
 - Emulation goes through `xa_emu` only. engine=auto sends PE32 and `--bits 32` raw code to
   the in-process unicorn backend, keeps xa-emu for x86-64, and retries with unicorn when
   xa-emu reports `unsupported`. For a function inside the active PE pass `mode="pe"` with
-  `start=<va>`; `mode="code"` is for raw bytes or devirt output. Unknown PE32 imports stop
-  with `stop_reason="import"` / `emu.import_unknown` instead of guessing stdcall stack
-  cleanup. ARM64 / non-x86 is still NOT_RUN; external emulator results are out-of-band.
+  `start=<va>`; `mode="code"` is for raw bytes or devirt output. Unknown PE32 imports
+  infer their stack cleanup per call site from the surrounding ESP setup and cleanup
+  instructions, then continue; `result.inferred_imports` / stage `data.inferred_imports`
+  carry `argc`, `cleanup`, `source` and `confidence`. Only an unreadable call site or a
+  tail call (`jmp [IAT]`) stops with `stop_reason="import"` / `emu.import_unknown`. ARM64 / non-x86 is still NOT_RUN;
+  external emulator results are out-of-band.
   Stage `data.engine` names the backend that actually ran and `data.fallback_from` the
   retry source. (`unthemidator` embeds Unicorn, but that is unpacking, not emulation.)
 - `xa_pipeline` returns `stopped_at`: `wrong_profile` and `needs_human` are valid outcomes,

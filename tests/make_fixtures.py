@@ -29,6 +29,18 @@ PE32_ENTRY = bytes.fromhex("6A00FF1550204000B82A000000C3")
 # mov ebp, esp; push 0; call [IAT]; mov eax, esp; sub eax, ebp; mov esp, ebp; ret
 # Returns 0 only when the stdcall import stub pops its one argument.
 PE32_STDCALL_ENTRY = bytes.fromhex("89E56A00FF155020400089E029E889ECC3")
+# push 0; call [IAT]; add esp, 4; mov eax, 42; ret  (cdecl caller cleanup)
+PE32_CDECL_ENTRY = bytes.fromhex("6A00FF155020400083C404B82A000000C3")
+# push 0; call [IAT]; pop ecx; mov eax, 42; ret  (cdecl cleanup via pop)
+PE32_POP_ENTRY = bytes.fromhex("6A00FF155020400059B82A000000C3")
+# jmp [IAT]: no return address, so the dynamic import resume must refuse
+PE32_TAIL_ENTRY = bytes.fromhex("FF2550204000")
+# mov ebp, esp; call [IAT]; mov eax, esp; sub eax, ebp; mov esp, ebp; ret
+PE32_NOARG_ENTRY = bytes.fromhex("89E5FF155020400089E029E889ECC3")
+# mov ebp, esp; sub esp, 4; mov [esp], 0; call [IAT]; balance; ret
+PE32_SLOT_ENTRY = bytes.fromhex("89E583EC04C7042400000000FF155020400089E029E889ECC3")
+# mov ebp, esp; push 0; call; push 0; push 0; call; balance; ret
+PE32_MULTI_ENTRY = bytes.fromhex("89E56A00FF15502040006A006A00FF155020400089E029E889ECC3")
 
 
 def build_pe32(entry: bytes = PE32_ENTRY, import_name: str = "NtClose") -> bytes:
@@ -94,6 +106,24 @@ def main() -> int:
     (FIXTURES / "pe32-synthetic.exe").write_bytes(build_pe32())
     (FIXTURES / "pe32-stdcall.exe").write_bytes(build_pe32(PE32_STDCALL_ENTRY))
     (FIXTURES / "pe32-unknown.exe").write_bytes(build_pe32(import_name="MysteryApi"))
+    (FIXTURES / "pe32-unknown-cdecl.exe").write_bytes(
+        build_pe32(PE32_CDECL_ENTRY, import_name="MysteryApi")
+    )
+    (FIXTURES / "pe32-unknown-pop.exe").write_bytes(
+        build_pe32(PE32_POP_ENTRY, import_name="MysteryApi")
+    )
+    (FIXTURES / "pe32-unknown-noargs.exe").write_bytes(
+        build_pe32(PE32_NOARG_ENTRY, import_name="MysteryApi")
+    )
+    (FIXTURES / "pe32-unknown-tail.exe").write_bytes(
+        build_pe32(PE32_TAIL_ENTRY, import_name="MysteryApi")
+    )
+    (FIXTURES / "pe32-unknown-slot.exe").write_bytes(
+        build_pe32(PE32_SLOT_ENTRY, import_name="MysteryApi")
+    )
+    (FIXTURES / "pe32-unknown-multi.exe").write_bytes(
+        build_pe32(PE32_MULTI_ENTRY, import_name="MysteryApi")
+    )
 
     if not PE_GNU.is_file():
         print(f"missing upstream fixture: {PE_GNU}", file=sys.stderr)

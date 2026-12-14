@@ -46,6 +46,7 @@ def test_pe32_auto_uses_unicorn_and_import_stub(pe32_ws, toolchain):
     assert result["result"]["stop_reason"] == "exit"
     assert result["result"]["return_value"] == "0x2a"
     assert result["result"]["imports_emulated"] is True
+    assert result["result"]["inferred_imports"] == []
     record = pe32_ws.latest("emu:run")
     assert record["tool"] == "unicorn"
     assert record["verification"]["result"] == "pass"
@@ -188,19 +189,89 @@ def test_sys_images_are_rejected(tmp_path):
     assert exc.value.code == "emu.kernel_unsupported"
 
 
-def test_pe32_unknown_import_stops_before_guessing(tmp_path, toolchain):
-    workspace = Workspace.create(FIXTURES / "pe32-unknown.exe", tmp_path / "ws")
+def _run_unknown(tmp_path, toolchain, fixture: str):
+    workspace = Workspace.create(FIXTURES / fixture, tmp_path / "ws")
     triage.run(workspace)
+    return emulate.run(workspace, mode="pe", engine="auto", max_steps=40, toolchain=toolchain)
 
-    result = emulate.run(workspace, mode="pe", engine="auto", max_steps=20, toolchain=toolchain)
+
+def test_pe32_unknown_import_infers_stdcall_cleanup(tmp_path, toolchain):
+    result = _run_unknown(tmp_path, toolchain, "pe32-unknown.exe")
 
     assert result["engine"] == "unicorn"
+    assert result["result"]["stop_reason"] == "exit"
+    assert result["result"]["return_value"] == "0x2a"
+    assert result["result"]["imports_emulated"] is True
+    inferred = result["result"]["inferred_imports"]
+    assert inferred[0]["name"] == "MysteryApi"
+    assert inferred[0]["argc"] == 1
+    assert inferred[0]["cleanup"] == 4
+    assert inferred[0]["source"] == "pushes"
+    stage_row = result["stage"]["data"]["inferred_imports"][0]
+    assert stage_row["argc"] == 1
+    assert stage_row["cleanup"] == 4
+    assert int(stage_row["esp_after"], 16) == int(stage_row["esp_entry"], 16) + 8
+    assert "1 import signature(s) inferred" in result["stage"]["summary"]
+
+
+def test_pe32_unknown_import_detects_cdecl_cleanup(tmp_path, toolchain):
+    result = _run_unknown(tmp_path, toolchain, "pe32-unknown-cdecl.exe")
+
+    assert result["result"]["stop_reason"] == "exit"
+    assert result["result"]["return_value"] == "0x2a"
+    inferred = result["result"]["inferred_imports"][0]
+    assert inferred["argc"] == 1
+    assert inferred["cleanup"] == 0
+    assert inferred["source"] == "caller_cleanup"
+
+
+def test_pe32_unknown_import_detects_pop_cleanup(tmp_path, toolchain):
+    result = _run_unknown(tmp_path, toolchain, "pe32-unknown-pop.exe")
+
+    assert result["result"]["stop_reason"] == "exit"
+    assert result["result"]["return_value"] == "0x2a"
+    inferred = result["result"]["inferred_imports"][0]
+    assert inferred["argc"] == 1
+    assert inferred["cleanup"] == 0
+    assert inferred["source"] == "caller_cleanup"
+
+
+def test_pe32_unknown_import_without_arguments(tmp_path, toolchain):
+    result = _run_unknown(tmp_path, toolchain, "pe32-unknown-noargs.exe")
+
+    assert result["result"]["stop_reason"] == "exit"
+    assert result["result"]["return_value"] == "0x0"
+    inferred = result["result"]["inferred_imports"][0]
+    assert inferred["argc"] == 0
+    assert inferred["cleanup"] == 0
+
+
+def test_pe32_unknown_import_tail_call_stops(tmp_path, toolchain):
+    result = _run_unknown(tmp_path, toolchain, "pe32-unknown-tail.exe")
+
     assert result["result"]["stop_reason"] == "import"
     assert result["result"]["error"]["code"] == "emu.import_unknown"
-    assert "MysteryApi" in result["result"]["error"]["message"]
     assert result["result"]["imports_emulated"] is False
     assert result["status"] == "failed"
-    assert result["stage"]["verification"]["result"] == "fail"
+
+
+def test_pe32_unknown_import_infers_reserved_slot(tmp_path, toolchain):
+    result = _run_unknown(tmp_path, toolchain, "pe32-unknown-slot.exe")
+
+    assert result["result"]["stop_reason"] == "exit"
+    assert result["result"]["return_value"] == "0x0"
+    inferred = result["result"]["inferred_imports"][0]
+    assert inferred["argc"] == 1
+    assert inferred["cleanup"] == 4
+    assert inferred["source"] == "esp_slots"
+
+
+def test_pe32_unknown_import_infers_per_call(tmp_path, toolchain):
+    result = _run_unknown(tmp_path, toolchain, "pe32-unknown-multi.exe")
+
+    assert result["result"]["stop_reason"] == "exit"
+    assert result["result"]["return_value"] == "0x0"
+    assert {entry["argc"] for entry in result["result"]["inferred_imports"]} == {1, 2}
 
 
 def test_pe32_stdcall_import_pops_argument(tmp_path, toolchain):
