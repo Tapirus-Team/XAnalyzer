@@ -9,14 +9,16 @@ python scripts/build_tools.py --only fast-decomp,xa-emu
 python scripts/build_tools.py --rebuild       # 强制重编 unthemidator 等
 ```
 
-`uvx` 安装的包不携带 native 工具。从源码仓库或含 `bin/` 的 bundle 复制到数据根目录：
+`uvx` 安装的包不携带 native 工具。默认从仓库下载固定 SHA-256 的 `vendor/xanalyzer-tools-win64.zip`：
 
 ```powershell
-uvx --from git+https://github.com/Tapirus-Team/XAnalyzer xa install tools --from .
+uvx --from git+https://github.com/Tapirus-Team/XAnalyzer xa install tools
 uvx --from git+https://github.com/Tapirus-Team/XAnalyzer xa install tools --check
+uvx --from git+https://github.com/Tapirus-Team/XAnalyzer xa install tools --from .
+uvx --from git+https://github.com/Tapirus-Team/XAnalyzer xa install tools --url <zip> --sha256 <digest>
 ```
 
-安装目标是 `Settings.repo/bin`（uvx 默认 `~/.xanalyzer/bin`）；`--force` 覆盖已有文件，`--dry-run` 只打印计划。
+安装目标是 `Settings.repo/bin`（uvx 默认 `~/.xanalyzer/bin`）；`--from` 用离线 checkout/bundle，`--force` 覆盖已有文件，`--dry-run` 只打印计划。bundle 由 `scripts/package_tools.py` 生成。
 
 | feature | 依赖 | 缺失后果 |
 | --- | --- | --- |

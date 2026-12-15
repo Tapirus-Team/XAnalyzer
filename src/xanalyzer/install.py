@@ -6,12 +6,17 @@ import json
 import re
 import shutil
 import sysconfig
+import tempfile
+import urllib.request
+import zipfile
+from collections.abc import Iterator
+from contextlib import ExitStack, contextmanager
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 from .errors import XaError
-from .util import read_json, write_json
+from .util import read_json, sha256_file, write_json
 
 MCP_TIMEOUT_MS = 600_000
 SKILLS_DIR = "skills"
@@ -26,6 +31,11 @@ TOOLS = (
     ("unthemidator.exe", False),
 )
 TOOL_DATA = ("catalog.json", "catalog_32.json", "modules", "vmp-unpack")
+TOOLS_BUNDLE_URL = (
+    "https://raw.githubusercontent.com/Tapirus-Team/XAnalyzer/main/"
+    "vendor/xanalyzer-tools-win64.zip"
+)
+TOOLS_BUNDLE_SHA256 = "a4b298186be290f340b205ae46542f0df1d8b0a52eaa44ad9cc531377cb8b474"
 
 
 def default_mcp_path() -> Path:
@@ -107,6 +117,45 @@ def install_mcp(
     }
 
 
+def _extract_zip(archive: Path, dest: Path) -> None:
+    root = dest.resolve()
+    with zipfile.ZipFile(archive) as bundle:
+        for info in bundle.infolist():
+            target = (root / info.filename).resolve()
+            if target != root and root not in target.parents:
+                raise XaError(f"unsafe bundle member: {info.filename}", code="install.tools")
+            if info.is_dir():
+                target.mkdir(parents=True, exist_ok=True)
+                continue
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with bundle.open(info) as source, target.open("wb") as output:
+                shutil.copyfileobj(source, output)
+
+
+@contextmanager
+def _downloaded_tools(url: str, digest: str) -> Iterator[Path]:
+    with tempfile.TemporaryDirectory(prefix="xa-tools-") as tmp:
+        archive = Path(tmp) / "tools.zip"
+        try:
+            with urllib.request.urlopen(url, timeout=120) as response, archive.open("wb") as out:
+                shutil.copyfileobj(response, out)
+        except (OSError, ValueError) as exc:
+            raise XaError(f"cannot download {url}: {exc}", code="install.tools") from exc
+        actual = sha256_file(archive)
+        if actual != digest:
+            raise XaError(
+                f"tools bundle sha256 mismatch: expected {digest}, got {actual}",
+                code="install.tools",
+            )
+        root = Path(tmp) / "bundle"
+        root.mkdir()
+        try:
+            _extract_zip(archive, root)
+        except (OSError, zipfile.BadZipFile) as exc:
+            raise XaError(f"invalid tools bundle: {exc}", code="install.tools") from exc
+        yield _tools_bin(root)
+
+
 def _tools_bin(source: Path) -> Path:
     source = Path(source).expanduser()
     if (source / "bin").is_dir():
@@ -142,70 +191,91 @@ def inspect_tools(repo: Path) -> dict[str, Any]:
 
 
 def install_tools(
-    source: Path,
+    source: Path | None,
     repo: Path,
     *,
+    url: str | None = None,
+    sha256: str | None = None,
     check: bool = False,
     force: bool = False,
     dry_run: bool = False,
 ) -> dict[str, Any]:
-    """Copy native tools from a checkout or bundle into ``<repo>/bin``."""
-    source = Path(source).expanduser()
+    """Copy native tools from a checkout, bundle, or download into ``<repo>/bin``."""
     repo = Path(repo).expanduser()
     if check:
-        try:
-            source_label: str | None = str(_tools_bin(source))
-        except XaError:
-            source_label = None
+        source_label: str | None = None
+        if source is not None:
+            try:
+                source_label = str(_tools_bin(source))
+            except XaError:
+                pass
         return {"dry_run": dry_run, "source": source_label, **inspect_tools(repo)}
 
-    source_bin = _tools_bin(source)
-    missing_required = [
-        name for name, required in TOOLS if required and not (source_bin / name).is_file()
-    ]
-    if missing_required:
-        raise XaError(
-            f"required tools missing under {source_bin}: {', '.join(missing_required)}",
-            code="install.tools",
-        )
+    if source is None:
+        bundle_url = url or TOOLS_BUNDLE_URL
+        digest = sha256 or TOOLS_BUNDLE_SHA256
+        if url and not sha256:
+            raise XaError("--url requires --sha256", code="install.tools")
+        source_label = bundle_url
+    else:
+        source_bin = _tools_bin(source)
+        source_label = str(source_bin)
 
-    entries = [(name, source_bin / name) for name, _ in TOOLS if (source_bin / name).is_file()]
-    entries += [(name, source_bin / name) for name in TOOL_DATA if (source_bin / name).exists()]
-    target = repo / "bin"
-    installed = []
-    missing = [name for name, required in TOOLS if not required and not (source_bin / name).exists()]
-    if target.resolve() != source_bin.resolve():
-        existing = [target / name for name, _ in entries if (target / name).exists()]
-        if existing and not force:
-            joined = ", ".join(str(path) for path in existing)
-            raise XaError(f"already installed: {joined}; rerun with --force", code="install.tools")
-        try:
-            if not dry_run:
-                target.mkdir(parents=True, exist_ok=True)
-            for name, origin in entries:
-                dest = target / name
-                action = "would-install"
+    with ExitStack() as stack:
+        if source is None:
+            source_bin = stack.enter_context(_downloaded_tools(bundle_url, digest))
+        missing_required = [
+            name for name, required in TOOLS if required and not (source_bin / name).is_file()
+        ]
+        if missing_required:
+            raise XaError(
+                f"required tools missing under {source_bin}: {', '.join(missing_required)}",
+                code="install.tools",
+            )
+
+        entries = [
+            (name, source_bin / name) for name, _ in TOOLS if (source_bin / name).is_file()
+        ]
+        entries += [(name, source_bin / name) for name in TOOL_DATA if (source_bin / name).exists()]
+        target = repo / "bin"
+        installed = []
+        missing = [
+            name for name, required in TOOLS if not required and not (source_bin / name).exists()
+        ]
+        if target.resolve() != source_bin.resolve():
+            existing = [target / name for name, _ in entries if (target / name).exists()]
+            if existing and not force:
+                joined = ", ".join(str(path) for path in existing)
+                raise XaError(
+                    f"already installed: {joined}; rerun with --force", code="install.tools"
+                )
+            try:
                 if not dry_run:
-                    if dest.exists():
-                        _remove(dest)
-                    if origin.is_dir():
-                        shutil.copytree(origin, dest)
-                    else:
-                        shutil.copy2(origin, dest)
-                    action = "installed"
-                installed.append({"name": name, "path": str(dest), "action": action})
-        except OSError as exc:
-            raise XaError(f"tool install failed: {exc}", code="install.tools") from exc
+                    target.mkdir(parents=True, exist_ok=True)
+                for name, origin in entries:
+                    dest = target / name
+                    action = "would-install"
+                    if not dry_run:
+                        if dest.exists():
+                            _remove(dest)
+                        if origin.is_dir():
+                            shutil.copytree(origin, dest)
+                        else:
+                            shutil.copy2(origin, dest)
+                        action = "installed"
+                    installed.append({"name": name, "path": str(dest), "action": action})
+            except OSError as exc:
+                raise XaError(f"tool install failed: {exc}", code="install.tools") from exc
 
-    return {
-        "ok": True,
-        "dry_run": dry_run,
-        "repo": str(repo),
-        "source": str(source_bin),
-        "bin": str(target),
-        "installed": installed,
-        "missing": missing,
-    }
+        return {
+            "ok": True,
+            "dry_run": dry_run,
+            "repo": str(repo),
+            "source": source_label,
+            "bin": str(target),
+            "installed": installed,
+            "missing": missing,
+        }
 
 
 def _skills_root(repo: Path) -> Path:

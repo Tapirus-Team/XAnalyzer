@@ -198,7 +198,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_install_tools = install_sub.add_parser("tools", help="install prebuilt native tools")
     _json_flag(p_install_tools)
-    p_install_tools.add_argument("--from", dest="source", help="checkout or bundle with bin/ (default: cwd)")
+    source = p_install_tools.add_mutually_exclusive_group()
+    source.add_argument("--from", dest="source", help="checkout or bundle with bin/")
+    source.add_argument("--url", help="tools bundle URL (requires --sha256)")
+    p_install_tools.add_argument("--sha256", help="expected tools bundle sha256")
     p_install_tools.add_argument("--check", action="store_true", help="report installed tools without writing")
     p_install_tools.add_argument("--force", action="store_true", help="overwrite existing tools")
     p_install_tools.add_argument("--dry-run", action="store_true", help="print the plan without writing")
@@ -274,10 +277,12 @@ def cmd_install(args: argparse.Namespace) -> int:
         return 0
 
     if args.install_target == "tools":
-        source = Path(args.source).expanduser() if args.source else Path.cwd()
+        source = Path(args.source).expanduser() if args.source else None
         result = install_mod.install_tools(
             source,
             repo,
+            url=args.url,
+            sha256=args.sha256,
             check=args.check,
             force=args.force,
             dry_run=args.dry_run,

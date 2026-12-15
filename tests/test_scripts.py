@@ -31,3 +31,7 @@ def test_build_tools_help():
 
 def test_check_env_help():
     _help("check_env.py")
+
+
+def test_package_tools_help():
+    _help("package_tools.py")

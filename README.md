@@ -89,15 +89,15 @@ uv tool install git+https://github.com/Tapirus-Team/XAnalyzer
 xa install mcp
 ```
 
-`uvx` installs the Python CLI, bundled skills, and protector rules; the native toolchain is not in the wheel. Build it once in a checkout with `python scripts/bootstrap.py`, then copy it into the uvx data root:
+`uvx` installs the Python CLI, bundled skills, and protector rules; the native toolchain is not in the wheel. Install the pinned Windows x64 bundle into the uvx data root:
 
 ```powershell
-uvx --from git+https://github.com/Tapirus-Team/XAnalyzer xa install tools --from .
+uvx --from git+https://github.com/Tapirus-Team/XAnalyzer xa install tools
 uvx --from git+https://github.com/Tapirus-Team/XAnalyzer xa install tools --check
 uvx --from git+https://github.com/Tapirus-Team/XAnalyzer xa doctor --json
 ```
 
-Run the first command from the checkout; `--from` accepts any directory containing `bin/` (a checkout or a prebuilt tools bundle). Installed tools and workspaces live under `~/.xanalyzer` by default; `XA_HOME` overrides it. Ghidra and the JDK are still downloaded on the first PE32 decompilation. Missing tools are reported by `xa doctor` and analysis stages record `NOT_RUN`. After the package is published to PyPI, `uvx xanalyzer` is equivalent.
+The installer downloads the bundle from this repository, verifies its pinned SHA-256, and copies the binaries and catalogs into `~/.xanalyzer/bin`. No checkout is required. For an offline install, build the tools with `python scripts/bootstrap.py` and pass `--from <checkout>`; for a mirror, pass `--url <zip> --sha256 <digest>`. Installed tools and workspaces live under `~/.xanalyzer` by default; `XA_HOME` overrides it. Ghidra and the JDK are still downloaded on the first PE32 decompilation. Missing tools are reported by `xa doctor` and analysis stages record `NOT_RUN`. After the package is published to PyPI, `uvx xanalyzer` is equivalent.
 
 ## Commands
 
@@ -348,15 +348,15 @@ uv tool install git+https://github.com/Tapirus-Team/XAnalyzer
 xa install mcp
 ```
 
-`uvx` 安装 Python CLI、内置 skill 与 protector 规则，native 工具链不在 wheel 里。先在源码仓库执行一次 `python scripts/bootstrap.py` 构建，再复制到 uvx 的数据根目录：
+`uvx` 安装 Python CLI、内置 skill 与 protector 规则，native 工具链不在 wheel 里。安装仓库中固定的 Windows x64 bundle：
 
 ```powershell
-uvx --from git+https://github.com/Tapirus-Team/XAnalyzer xa install tools --from .
+uvx --from git+https://github.com/Tapirus-Team/XAnalyzer xa install tools
 uvx --from git+https://github.com/Tapirus-Team/XAnalyzer xa install tools --check
 uvx --from git+https://github.com/Tapirus-Team/XAnalyzer xa doctor --json
 ```
 
-第一条命令要在源码仓库里执行；`--from` 接受任何含 `bin/` 的目录（源码仓库或预构建的 tools bundle）。安装后的工具与 workspace 默认在 `~/.xanalyzer`，可用 `XA_HOME` 覆盖。Ghidra 与 JDK 仍在第一次 PE32 反编译时下载。缺失的工具由 `xa doctor` 报告，分析 stage 记 `NOT_RUN`。包发布到 PyPI 后，`uvx xanalyzer` 等价。
+安装器会从本仓库下载 bundle，校验固定的 SHA-256，再把二进制与 catalog 复制到 `~/.xanalyzer/bin`，不需要源码 checkout。离线安装可先执行 `python scripts/bootstrap.py` 构建，再传 `--from <checkout>`；自定义镜像用 `--url <zip> --sha256 <digest>`。安装后的工具与 workspace 默认在 `~/.xanalyzer`，可用 `XA_HOME` 覆盖。Ghidra 与 JDK 仍在第一次 PE32 反编译时下载。缺失的工具由 `xa doctor` 报告，分析 stage 记 `NOT_RUN`。包发布到 PyPI 后，`uvx xanalyzer` 等价。
 
 ## 常用命令
 

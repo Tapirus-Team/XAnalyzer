@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -137,6 +139,51 @@ def test_install_tools_copies_bundle(tmp_path):
     assert (repo / "bin" / "fast-decomp.exe").is_file()
     assert (repo / "bin" / "vmp-unpack" / "catalog" / "ntdll.dll").is_file()
     assert install.inspect_tools(repo)["ok"] is True
+
+
+def test_tools_bundle_matches_pinned_sha256():
+    bundle = Path(__file__).resolve().parents[1] / "vendor" / "xanalyzer-tools-win64.zip"
+
+    assert hashlib.sha256(bundle.read_bytes()).hexdigest() == install.TOOLS_BUNDLE_SHA256
+
+
+def test_install_tools_downloads_bundle(tmp_path):
+    bin_dir = _tools_bundle(tmp_path / "bundle")
+    archive = tmp_path / "tools.zip"
+    with zipfile.ZipFile(archive, "w") as bundle:
+        for path in bin_dir.rglob("*"):
+            if path.is_file():
+                bundle.write(path, path.relative_to(bin_dir.parent).as_posix())
+    digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+    repo = tmp_path / "repo"
+
+    result = install.install_tools(
+        None,
+        repo,
+        url=archive.as_uri(),
+        sha256=digest,
+    )
+
+    assert result["ok"] is True
+    assert result["source"] == archive.as_uri()
+    assert (repo / "bin" / "fast-decomp.exe").is_file()
+
+
+def test_install_tools_rejects_bad_bundle_sha(tmp_path):
+    bin_dir = _tools_bundle(tmp_path / "bundle")
+    archive = tmp_path / "tools.zip"
+    with zipfile.ZipFile(archive, "w") as bundle:
+        for path in bin_dir.rglob("*"):
+            if path.is_file():
+                bundle.write(path, path.relative_to(bin_dir.parent).as_posix())
+
+    with pytest.raises(XaError):
+        install.install_tools(None, tmp_path / "repo", url=archive.as_uri(), sha256="0" * 64)
+
+
+def test_install_tools_requires_sha_for_custom_url(tmp_path):
+    with pytest.raises(XaError):
+        install.install_tools(None, tmp_path / "repo", url="https://example.invalid/tools.zip")
 
 
 def test_install_tools_requires_required_binaries(tmp_path):
