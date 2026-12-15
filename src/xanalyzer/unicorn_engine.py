@@ -213,7 +213,7 @@ def run(
         if target.suffix.lower() == ".sys":
             raise GateError(
                 "emu.kernel_unsupported",
-                "kernel drivers (.sys) are out of scope; use vmp-unpack/unthemidator plus ida/ghidra/binja",
+                "kernel drivers (.sys) are out of scope; analyze them with an external native toolchain",
                 result="not_run",
                 code="emu.kernel_unsupported",
             )

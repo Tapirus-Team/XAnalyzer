@@ -27,7 +27,7 @@ required：`fast-decomp`、`xa-emu`、`yara-x`、Python 依赖（`lief`、`capst
 - 构建：`cargo build --release -p fd-cli`（`3rdparty/fast-decomp/rust-toolchain.toml` 激活 1.100.0），产物复制为 `bin/fast-decomp.exe`；探测命令 `--version`。
 - 关键参数：`project init <binary> --dir <dir>`；`serve <binary> --project <dir> [--jobs N]`，stdin/stdout 一行一个 JSON 请求，`token` 是项目变更计数。
 - 坑：
-  - 只支持 x86-64 PE/ELF；PE32 由 Ghidra 后端处理（见 1.1），其它架构（ARM64 等）在 `decompile:open` 前报 `native.arch`，交接 ida/binja。
+  - 只支持 x86-64 PE/ELF；PE32 由 Ghidra 后端处理（见 1.1），其它架构（ARM64 等）在 `decompile:open` 前报 `native.arch`，交由外部原生工具链。
   - `decompile` 文本可能超过 60,000 字节，用 `max_bytes`/`offset` 翻页；`truncated` 时看 `next_offset`。
   - `likely`、`__unknown`、`goto` 是正常输出，不是错误。
   - 大程序冷启动可达 20s+；MCP 里会话按 workspace 缓存，空闲 30 分钟后关闭，脱壳成功后旧会话失效。

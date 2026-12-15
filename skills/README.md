@@ -2,7 +2,7 @@
 
 一个 `xanalyzer` skill + 8 份阶段手册 + 2 份方法与报告手册，对应 `xa` CLI 与 `xa-mcp` 的 17 个工具。
 
-REA 的做法是「工具描述管单阶段怎么调，skill 只负责顺序、判读与交付」。这里同理：`xa-mcp` 的 server instructions 与每个 `xa_*` 工具的 docstring 已给出参数和门禁；`SKILL.md` 只保留入口、`stopped_at` 分支与跨阶段口径，参考手册放进 `references/`，由路由决定加载哪一份。不再用 9 个顶层 skill 抢触发，也不再跨 skill 引用。
+工具描述负责单阶段怎么调，skill 只负责顺序、判读与交付：`xa-mcp` 的 server instructions 与每个 `xa_*` 工具的 docstring 已给出参数和门禁；`SKILL.md` 只保留入口、`stopped_at` 分支与跨阶段口径，参考手册放进 `references/`，由路由决定加载哪一份。
 
 ## 结构
 
@@ -44,13 +44,7 @@ powershell -ExecutionPolicy Bypass -File scripts/install_skills.ps1          # �
 powershell -ExecutionPolicy Bypass -File scripts/install_skills.ps1 -Force   # 覆盖已存在目录
 ```
 
-只复制 `skills/xanalyzer*`，不动其它 skill。安装时会删除目标目录里旧的顶层 `xanalyzer-*` skill（旧的 9 个入口），避免旧触发词继续生效。
-
-## 与本机其它 skill 的边界
-
-- x86/ARM64 原生深挖、内核驱动、DMA 研究：交给 `ida-cheat-analyze` / `ghidra-cheat-analyze` / `binary-ninja-cheat-analyze`。
-- VMP 完整 VM 还原（虚拟化函数级）：交给 `vmp-restore`。
-- Android 样本的通用分析（不止 DEX）：先走 `xanalyzer/references/apk.md`，native `.so` 再交接。
+只复制 `skills/xanalyzer`，不动其它 skill。
 
 ## 读报告 §0 的口径
 

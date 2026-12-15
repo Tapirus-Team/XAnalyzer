@@ -7,7 +7,7 @@
 能力边界：
 
 - **x86-64 PE/ELF → fast-decomp**；**PE32 (x86) → Ghidra**（`xa fd open` 自动分派，见下节）。
-- 其他架构（ARM64 等）在 `decompile:open` 前被 `GateError("native.arch")` 挡下，交接 ida/binja skill。
+- 其他架构（ARM64 等）在 `decompile:open` 前被 `GateError("native.arch")` 挡下，交由外部原生工具链。
 - `likely` / `__unknown` / `goto` 是上游输出的启发式标记，不是结论。
 - 反编译是静态结果，不做运行时证明。
 
@@ -80,8 +80,8 @@ uv run xa fd open      --ws <ws> --jobs 4 --json           # 并行反编译线�
 - 覆盖率按**实际反编译过的函数**统计，不能写“全程序已分析”。
 - `likely`/未知块不得写进结论；需要断言时给出来源地址。
 - 大函数文本可能超过 60,000 字节：用 `max_bytes` + `offset` 翻页，不要假设一次返回全文。
-- PE32 由 Ghidra 后端处理；ARM64 等其余架构明确交接 ida/binja，不在本工具流内硬做。
-- `native_decompile=false`、样本未脱壳或架构不支持时写 `NOT_RUN` 并说明交接目标，不得伪造函数结论。
+- PE32 由 Ghidra 后端处理；ARM64 等其余架构明确交由外部原生工具链，不在本工具流内硬做。
+- `native_decompile=false`、样本未脱壳或架构不支持时写 `NOT_RUN` 并说明外部工具，不得伪造函数结论。
 
 ## 常见坑
 

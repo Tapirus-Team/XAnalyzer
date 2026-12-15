@@ -8,7 +8,7 @@
 
 - 只读 DEX/APK；不解析 ELF so、资源语义与 assets 内容（只做提取）。
 - `findrefs` 是**引用点**查询；`getclass` 才是定义。
-- native `.so` 的逆向交接 ida/ghidra/binja skill。
+- native `.so` 的逆向不在本工具范围内，交由外部原生工具链。
 
 ## 前置
 
@@ -38,7 +38,7 @@ MCP 等价：`xa_apk(ws_path, op="recon"|"extract"|"decompile"|..., params={...}
 
 ## 从 manifest 到代码
 
-完整方法与证据分级见 `analysis.md` §5.5；native `.so` 交接原生工具链。
+完整方法与证据分级见 `analysis.md` §5.5；native `.so` 需外部原生工具链。
 
 - `recon` 后先读 `AndroidManifest.xml` 的包名、组件与权限；再用 `liststring --filter` / `findrefs --kind string` 找网络、加密、反射特征，最后 `decompile --prefix` 读入口类。
 - `findrefs` 0 命中不等于未使用（R8/D8 常量内联）；看调用方方法体。

@@ -519,7 +519,7 @@ def choose_route(parsed: dict, candidates: list[dict]) -> tuple[str, str | None]
     return (
         "native-other",
         f"arch {parsed.get('arch')} is outside the bundled backends "
-        "(fast-decomp x86-64, ghidra PE32); hand off to the ida/binja skills",
+        "(fast-decomp x86-64, ghidra PE32); hand off to an external native toolchain",
     )
 
 

@@ -35,7 +35,7 @@ def require_native(facts: dict) -> None:
         raise GateError(
             "native.arch",
             f"fast-decomp supports x86-64 only (got {facts.get('arch')}); "
-            "hand off to the ida/ghidra/binja skills",
+            "hand off to an external native toolchain",
             result="not_run",
             code="native.arch",
         )

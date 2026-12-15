@@ -5,7 +5,7 @@
 - 问题怎么拆，什么算回答完成；
 - 先看什么、后看什么，什么时候停；
 - 什么算证据，什么只能算推测；
-- 什么时候交接给 `ida-cheat-analyze` / `ghidra-cheat-analyze` / `binary-ninja-cheat-analyze` / `vmp-restore`。
+- 什么时候停止，哪些问题需要交给外部工具链。
 
 不替代阶段手册的参数与门禁。动态实验必须先读 `emulation.md` 的边界；默认不执行原始样本。
 
@@ -94,7 +94,7 @@ Q1: <一句话问题>
 | 6 | 数据与分派 | `globals`、`classes`、`vtables`、结构体/全局引用 | 配置来源、虚表、对象布局 | 把地址当固定偏移 |
 | 7 | 初始化/注册 | `callers` 向上追、入口/OEP、回调注册点 | 谁在何时写入/注册 | 把初始化值当运行值 |
 | 8 | 行为验证 | `xa emu run/diff`、`--watch-regs`、`--reads/--writes` | 寄存器/内存/分支的可复核差异 | 一次运行 = 全行为 |
-| 9 | 运行时/交接 | 隔离环境调试、抓包、IDA/Ghidra/Binja、`vmp-restore` | 真机/外部证据 | 把外部结果写成 XAnalyzer stage pass |
+| 9 | 运行时/外部 | 隔离环境调试、抓包、IDA/Ghidra/Binja | 真机/外部证据 | 把外部结果写成 XAnalyzer stage pass |
 
 停止条件：问题已有直接证据，且主要替代解释已被排除；或继续搜索的信息增益低于成本。不要为了“完整”把整个函数清单搬进报告。
 
@@ -297,7 +297,7 @@ Q1 结论: <一句话>
 
 ### 6.3 交接包
 
-交给 IDA/Ghidra/Binja、`vmp-restore` 或运行时分析时，至少带：
+交给 IDA/Ghidra/Binja 或运行时分析时，至少带：
 
 - 样本 hash、工作区、版本/构建；
 - 已确认的模块、image base、OEP、关键函数地址；

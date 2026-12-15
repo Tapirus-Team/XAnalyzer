@@ -6,7 +6,7 @@
 
 能力边界：
 
-- 只做脱壳 + IAT 恢复 + VM 入口识别，**不 devirtualize**；VM 函数还原交给 `vmp-restore` skill。
+- 只做脱壳 + IAT 恢复 + VM 入口识别，**不 devirtualize**；VM 函数还原不在本工具范围内。
 - 仅 Windows PE；PE32 会自动加 `--32bit`。
 - dump 的 `imports.json` 只有模块/条目元数据，没有 unresolved 计数，报告不要编造。
 

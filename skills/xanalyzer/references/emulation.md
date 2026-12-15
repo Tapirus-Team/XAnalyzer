@@ -16,7 +16,7 @@
 | `--mode code --bits 32` | unicorn |
 | `--mode code`（默认 64 位） | xa-emu；`unsupported` 时自动回退 unicorn |
 
-`--engine xa-emu|unicorn` 可强制指定；强制 xa-emu 不会回退。结果里的 `data.engine` 是实际执行的后端，`data.fallback_from` 记录回退来源（如 `xa-emu:unsupported`）。ARM64 / 非 x86 不在本工具内，记 NOT_RUN 并交接 ida/ghidra/binja。
+`--engine xa-emu|unicorn` 可强制指定；强制 xa-emu 不会回退。结果里的 `data.engine` 是实际执行的后端，`data.fallback_from` 记录回退来源（如 `xa-emu:unsupported`）。ARM64 / 非 x86 不在本工具内，记 NOT_RUN 并交由外部原生工具链。
 
 实验设计与证据分级见 `analysis.md`；这里只列命令与门禁。
 

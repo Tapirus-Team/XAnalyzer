@@ -774,7 +774,7 @@ def _limits(add) -> None:
     add("- Static analysis cannot prove runtime behaviour; emulation is bounded and non-OS.")
     add(
         "- fast-decomp covers x86-64 PE/ELF; PE32 goes to the ghidra backend; "
-        "other architectures hand off to the ida/binja skills."
+        "other architectures hand off to an external native toolchain."
     )
     add("- vmp-unpack and unthemidator unpack and restore imports; neither devirtualizes.")
     add("- TVM listings are only meaningful when `truncated` is false; verify runs patched images on the host.")

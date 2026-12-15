@@ -68,9 +68,7 @@ MCP 等价：`xa_init` → `xa_triage` → `xa_route` → `xa_strings`。
 
 - `triage` stage 的 `verification.result == "pass"`（`triage.parse`）才算侦察完成。
 - 每个候选必须有 `evidence[]`；只有 YARA 命中的候选是 `medium`，不能据此下结论。
-- `recommended_route` 为 `needs_human` / `native-other`（x86、ARM64）时写 NOT_RUN 并交接：
-  - x86/ARM64 原生反编译 → `ida-cheat-analyze` / `ghidra-cheat-analyze` / `binary-ninja-cheat-analyze`；
-  - 完整 VMP VM 还原 → `vmp-restore`。
+- `recommended_route` 为 `needs_human` / `native-other`（x86、ARM64）时写 NOT_RUN；原生反编译与完整 VMP VM 还原由外部工具链继续。
 - `recommended_route=unsupported` 且候选是 `generic-packer`（`.text` raw_size=0 且入口不在 `.text`）表示“已加壳但节名不带保护器签名”：不要判死，按 `route_note` 显式试 `xa unpack --tool vmp`，再用 `--tool themida`，保留 `unpack.dump` 通过的那个；试完仍失败才写 NOT_RUN。
 - 已知壳（VMP/Themida）走 `unpack-vmp.md` / `unpack-themida.md`；`.tvm0` 走 `devirt-tvm.md`；APK 走 `apk.md`。
 

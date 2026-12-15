@@ -591,7 +591,7 @@ fn run_image(opts: &Options) -> Result<(RunReport, u8), EmuError> {
     {
         return Err(EmuError::new(
             "emu.kernel_unsupported",
-            "kernel drivers (.sys) are out of scope; use vmp-unpack/unthemidator plus ida/ghidra/binja",
+            "kernel drivers (.sys) are out of scope; analyze them with an external native toolchain",
         ));
     }
     let data = std::fs::read(path)
@@ -601,7 +601,7 @@ fn run_image(opts: &Options) -> Result<(RunReport, u8), EmuError> {
     if !pe.is_64() {
         return Err(EmuError::new(
             "emu.arch",
-            "xa-emu maps PE32+ only; PE32 samples go to ida/ghidra/binja",
+            "xa-emu maps PE32+ only; PE32 samples are handled by the Ghidra backend (xa fd)",
         ));
     }
 

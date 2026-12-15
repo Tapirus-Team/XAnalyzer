@@ -141,7 +141,7 @@ powershell -ExecutionPolicy Bypass -File scripts/install_skills.ps1 -Check
 powershell -ExecutionPolicy Bypass -File scripts/install_skills.ps1
 ```
 
-One entry skill plus ten on-demand references (`skills/README.md`): `xanalyzer` is the only entry point; stage details live in `skills/xanalyzer/references/` and are loaded according to `stopped_at` / route. The installer also removes the old top-level `xanalyzer-*` skills.
+One entry skill plus ten on-demand references (`skills/README.md`): `xanalyzer` is the only entry point; stage details live in `skills/xanalyzer/references/` and are loaded according to `stopped_at` / route.
 
 ## Safety model
 
@@ -370,7 +370,7 @@ powershell -ExecutionPolicy Bypass -File scripts/install_skills.ps1 -Check
 powershell -ExecutionPolicy Bypass -File scripts/install_skills.ps1
 ```
 
-一个入口 skill 加十份按需参考手册（`skills/README.md`）：`xanalyzer` 是唯一入口；阶段细节在 `skills/xanalyzer/references/`，由 `stopped_at` / 路由决定加载哪一份。安装脚本会同时清理旧的顶层 `xanalyzer-*` skill。
+一个入口 skill 加十份按需参考手册（`skills/README.md`）：`xanalyzer` 是唯一入口；阶段细节在 `skills/xanalyzer/references/`，由 `stopped_at` / 路由决定加载哪一份。
 
 ## 安全模型
 

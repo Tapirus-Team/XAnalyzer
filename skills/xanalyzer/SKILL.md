@@ -75,12 +75,12 @@ profile 与路由：`native-x64→native`、`vmp→vmp`、`themida→themida`、
 ## 跨阶段常见坑
 
 - `needs_human` 只由 **high** 置信度候选（节名 `.vmp0`/`.themida`/`.tvm0`）触发；字符串里出现 "Themida" 只算 `medium`。
-- `xa fd` 按架构分派：x86-64 PE/ELF → fast-decomp（常驻会话，空闲 30 分钟关闭）；PE32 → Ghidra；其它架构报 `native.arch`，交接 `ida-cheat-analyze` / `ghidra-cheat-analyze` / `binary-ninja-cheat-analyze`。
+- `xa fd` 按架构分派：x86-64 PE/ELF → fast-decomp（常驻会话，空闲 30 分钟关闭）；PE32 → Ghidra；其它架构报 `native.arch`，交由外部原生工具链继续。
 - 模拟走 `xa emu`（`--engine auto|xa-emu|unicorn`）：PE32 与 `--bits 32` 自动走 unicorn，x86-64 走 xa-emu，xa-emu 报 `unsupported` 时自动回退 unicorn；ARM64 仍记 NOT_RUN。PE32 未列入参数表的导入按调用点 ESP/清栈指令推断 `argc` 并继续，结果写在 `inferred_imports`；看不清调用点时仍以 `stop_reason=import` 停下。stage 的 `data.engine` 是实际后端，`fallback_from` 记录回退来源；外部模拟器的结果只能算带外证据。
 - YARA 规则必须 ASCII；`validate` 要求目标命中且 baseline 零命中。`validation.json` 的 `baseline` 为空时 gate 仍可能 `pass`，这不算区分度验证，不能写“已验证”；规则质量审查见 `references/yara.md`。
 - 失败阶段的 stderr 在 stage 记录的 `error.stderr_tail`，日志路径在 `artifacts[]`；从 `xa status` 或 `manifest.json` 取，不要按固定文件名猜。
 - 在已完成 workspace 上重跑只重跑 `triage`，不会重做脱壳；要重跑整链用新样本路径或 `xa init --force` 另开目录。
-- 交接边界：完整 VMP VM 还原 → `vmp-restore`；x86/ARM64 原生深挖 → ida / ghidra / binary-ninja skill；APK 的 native `.so` → 原生工具链。
+- 能力边界：完整 VMP VM 还原、x86/ARM64 原生深挖、APK 的 native `.so` 都不在本工具链内，交由外部工具链继续。
 
 ## 交付物
 
