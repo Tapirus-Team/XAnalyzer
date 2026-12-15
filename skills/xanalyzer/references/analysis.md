@@ -80,6 +80,8 @@ Q1: <一句话问题>
 
 `truncated=true`、`unresolved>0`、`limit`/`timeout` 停止、空 baseline 的 YARA 验证，都只能支持下界结论。
 
+门禁未授权、缺工具或缺样本时写 `NOT_RUN`，不要写成否定结论或 PASS。
+
 ## 3. 升级阶梯
 
 按信息增益选择，不要从最大输出开始。可以直接从已知 sink、注册点或桥接层进入。

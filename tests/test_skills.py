@@ -9,10 +9,12 @@ ROOT = Path(__file__).resolve().parents[1]
 SKILL = ROOT / "skills" / "xanalyzer"
 REFERENCES = sorted((SKILL / "references").glob("*.md"))
 EXPECTED_REFERENCES = {
+    "analysis",
     "apk",
     "devirt-tvm",
     "emulation",
     "native-decompile",
+    "report",
     "triage",
     "unpack-themida",
     "unpack-vmp",
