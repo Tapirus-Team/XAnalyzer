@@ -113,6 +113,67 @@ def test_skills_dry_run_creates_nothing(tmp_path):
     assert not target.exists()
 
 
+def _tools_bundle(root: Path) -> Path:
+    bin_dir = root / "bin"
+    bin_dir.mkdir(parents=True)
+    for name in ("fast-decomp.exe", "xa-emu.exe", "rust_ASC.exe", "vmp-unpack.exe", "unthemidator.exe"):
+        (bin_dir / name).write_bytes(b"MZ")
+    for name in ("catalog.json", "catalog_32.json"):
+        (bin_dir / name).write_text("{}", encoding="utf-8")
+    (bin_dir / "modules").mkdir()
+    (bin_dir / "vmp-unpack" / "catalog").mkdir(parents=True)
+    (bin_dir / "vmp-unpack" / "catalog" / "catalog.json").write_text("{}", encoding="utf-8")
+    (bin_dir / "vmp-unpack" / "catalog" / "ntdll.dll").write_bytes(b"MZ")
+    return bin_dir
+
+
+def test_install_tools_copies_bundle(tmp_path):
+    bin_dir = _tools_bundle(tmp_path / "bundle")
+    repo = tmp_path / "repo"
+
+    result = install.install_tools(bin_dir, repo)
+
+    assert result["ok"] is True
+    assert (repo / "bin" / "fast-decomp.exe").is_file()
+    assert (repo / "bin" / "vmp-unpack" / "catalog" / "ntdll.dll").is_file()
+    assert install.inspect_tools(repo)["ok"] is True
+
+
+def test_install_tools_requires_required_binaries(tmp_path):
+    bin_dir = tmp_path / "bundle" / "bin"
+    bin_dir.mkdir(parents=True)
+    (bin_dir / "fast-decomp.exe").write_bytes(b"MZ")
+
+    with pytest.raises(XaError):
+        install.install_tools(bin_dir, tmp_path / "repo")
+
+
+def test_install_tools_check_reports_missing(tmp_path):
+    bin_dir = _tools_bundle(tmp_path / "bundle")
+    result = install.install_tools(bin_dir, tmp_path / "repo", check=True)
+
+    assert result["ok"] is False
+    assert "fast-decomp.exe" in result["missing_required"]
+    assert result["source"] == str(bin_dir)
+
+
+def test_toolchain_uses_bundled_vmp_catalog(tmp_path, monkeypatch):
+    from xanalyzer.config import Settings
+    from xanalyzer.toolchain import Toolchain
+
+    bin_dir = tmp_path / "bin"
+    catalog = bin_dir / "vmp-unpack" / "catalog"
+    catalog.mkdir(parents=True)
+    (bin_dir / "vmp-unpack.exe").write_bytes(b"MZ")
+    (catalog / "catalog.json").write_text("{}", encoding="utf-8")
+    (catalog / "ntdll.dll").write_bytes(b"MZ")
+    monkeypatch.setenv("XA_HOME", str(tmp_path))
+
+    report = Toolchain(Settings.load()).probe()
+
+    assert report["features"]["pe_unpack_vmp"] is True
+
+
 def test_skills_reject_bad_frontmatter(tmp_path):
     repo = _repo_with_skill(tmp_path, declared="other")
     target = tmp_path / "installed"

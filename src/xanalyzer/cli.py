@@ -176,7 +176,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_install = sub.add_parser(
         "install",
-        help="install MCP config or the bundled agent skill",
+        help="install MCP config, the agent skill, or native tools",
         epilog="Windows x64 only for now; macOS/Linux are not supported yet.",
     )
     install_sub = p_install.add_subparsers(dest="install_target", required=True)
@@ -195,6 +195,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_install_skills.add_argument("--force", action="store_true", help="overwrite an existing skill directory")
     p_install_skills.add_argument("--dry-run", action="store_true", help="print the plan without writing")
     p_install_skills.set_defaults(func=cmd_install)
+
+    p_install_tools = install_sub.add_parser("tools", help="install prebuilt native tools")
+    _json_flag(p_install_tools)
+    p_install_tools.add_argument("--from", dest="source", help="checkout or bundle with bin/ (default: cwd)")
+    p_install_tools.add_argument("--check", action="store_true", help="report installed tools without writing")
+    p_install_tools.add_argument("--force", action="store_true", help="overwrite existing tools")
+    p_install_tools.add_argument("--dry-run", action="store_true", help="print the plan without writing")
+    p_install_tools.set_defaults(func=cmd_install)
 
     return parser
 
@@ -264,6 +272,32 @@ def cmd_install(args: argparse.Namespace) -> int:
             lines.append(json.dumps(result["merged"], ensure_ascii=False, indent=2))
         emit(args, result, "\n".join(lines))
         return 0
+
+    if args.install_target == "tools":
+        source = Path(args.source).expanduser() if args.source else Path.cwd()
+        result = install_mod.install_tools(
+            source,
+            repo,
+            check=args.check,
+            force=args.force,
+            dry_run=args.dry_run,
+        )
+        lines = [f"repo   : {result['repo']}", f"bin    : {result['bin']}"]
+        if args.check:
+            for row in result["tools"]:
+                state = "installed" if row["present"] else "missing"
+                flag = "required" if row["required"] else "optional"
+                lines.append(f"{row['name']:<18} {state:<10} {flag}")
+        else:
+            lines.append(f"source : {result['source']}")
+            for item in result["installed"]:
+                lines.append(f"{item['action']} {item['name']} -> {item['path']}")
+            if result["missing"]:
+                lines.append(f"missing optional: {', '.join(result['missing'])}")
+            if result["dry_run"]:
+                lines.append("dry-run: no files written")
+        emit(args, result, "\n".join(lines))
+        return 0 if result["ok"] else 1
 
     target = Path(args.path).expanduser() if args.path else install_mod.default_skills_dir()
     result = install_mod.install_skills(

@@ -89,7 +89,15 @@ uv tool install git+https://github.com/Tapirus-Team/XAnalyzer
 xa install mcp
 ```
 
-`uvx` installs the Python CLI and bundled skills; the native toolchain is not bundled. Missing tools are reported by `xa doctor` and analysis stages record `NOT_RUN`. Build the tools once from a checkout with `python scripts/bootstrap.py`, or point the `XA_*` variables at existing binaries. After the package is published to PyPI, `uvx xanalyzer` is equivalent.
+`uvx` installs the Python CLI, bundled skills, and protector rules; the native toolchain is not in the wheel. Build it once in a checkout with `python scripts/bootstrap.py`, then copy it into the uvx data root:
+
+```powershell
+uvx --from git+https://github.com/Tapirus-Team/XAnalyzer xa install tools --from .
+uvx --from git+https://github.com/Tapirus-Team/XAnalyzer xa install tools --check
+uvx --from git+https://github.com/Tapirus-Team/XAnalyzer xa doctor --json
+```
+
+Run the first command from the checkout; `--from` accepts any directory containing `bin/` (a checkout or a prebuilt tools bundle). Installed tools and workspaces live under `~/.xanalyzer` by default; `XA_HOME` overrides it. Ghidra and the JDK are still downloaded on the first PE32 decompilation. Missing tools are reported by `xa doctor` and analysis stages record `NOT_RUN`. After the package is published to PyPI, `uvx xanalyzer` is equivalent.
 
 ## Commands
 
@@ -340,7 +348,15 @@ uv tool install git+https://github.com/Tapirus-Team/XAnalyzer
 xa install mcp
 ```
 
-`uvx` 只安装 Python CLI 与内置 skill，不包含 native 工具链。缺失的工具由 `xa doctor` 报告，分析 stage 记 `NOT_RUN`。需要时从源码仓库执行一次 `python scripts/bootstrap.py` 构建工具，或用 `XA_*` 变量指向已有二进制。包发布到 PyPI 后，`uvx xanalyzer` 等价。
+`uvx` 安装 Python CLI、内置 skill 与 protector 规则，native 工具链不在 wheel 里。先在源码仓库执行一次 `python scripts/bootstrap.py` 构建，再复制到 uvx 的数据根目录：
+
+```powershell
+uvx --from git+https://github.com/Tapirus-Team/XAnalyzer xa install tools --from .
+uvx --from git+https://github.com/Tapirus-Team/XAnalyzer xa install tools --check
+uvx --from git+https://github.com/Tapirus-Team/XAnalyzer xa doctor --json
+```
+
+第一条命令要在源码仓库里执行；`--from` 接受任何含 `bin/` 的目录（源码仓库或预构建的 tools bundle）。安装后的工具与 workspace 默认在 `~/.xanalyzer`，可用 `XA_HOME` 覆盖。Ghidra 与 JDK 仍在第一次 PE32 反编译时下载。缺失的工具由 `xa doctor` 报告，分析 stage 记 `NOT_RUN`。包发布到 PyPI 后，`uvx xanalyzer` 等价。
 
 ## 常用命令
 

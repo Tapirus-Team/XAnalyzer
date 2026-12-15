@@ -63,17 +63,49 @@ def build_rust_asc() -> None:
     copy_tool(work / "target" / "release" / f"rust_ASC{EXE}", f"rust_ASC{EXE}")
 
 
+VMP_PROJECT_ROOT_OLD = """pub fn project_root() -> PathBuf {
+    return PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+}"""
+VMP_PROJECT_ROOT_NEW = """pub fn project_root() -> PathBuf {
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            return dir.join("vmp-unpack");
+        }
+    }
+    return PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+}"""
+
+
 def build_vmp_unpack() -> None:
     work = ROOT / "3rdparty" / "vmp-lazy-unpack"
-    run(["cargo", "build", "--release"], work)
+    patched = ROOT / "build" / "vmp-lazy-unpack"
+    if patched.exists():
+        shutil.rmtree(patched)
+    shutil.copytree(
+        work,
+        patched,
+        ignore=shutil.ignore_patterns(".git", "artifacts", "scratch", "target"),
+    )
+    run_rs = patched / "source" / "run.rs"
+    text = run_rs.read_text(encoding="utf-8")
+    if VMP_PROJECT_ROOT_OLD not in text:
+        raise BuildError(f"vmp-unpack project_root changed: {run_rs}")
+    run_rs.write_text(text.replace(VMP_PROJECT_ROOT_OLD, VMP_PROJECT_ROOT_NEW), encoding="utf-8")
+    # vmp-unpack bakes CARGO_MANIFEST_DIR into the binary; patch the copy so the
+    # bundled binary reads <exe>/vmp-unpack/catalog instead of the build checkout.
+    run(["cargo", "build", "--release", "--manifest-path", str(patched / "Cargo.toml")])
     candidates = (
-        work / "artifacts" / "release" / f"vmp-unpack{EXE}",
-        work / "target" / "release" / f"vmp-unpack{EXE}",
+        patched / "artifacts" / "release" / f"vmp-unpack{EXE}",
+        patched / "target" / "release" / f"vmp-unpack{EXE}",
     )
     source = next((path for path in candidates if path.is_file()), None)
     if source is None:
         raise BuildError(f"vmp-unpack{EXE} not found after build")
     copy_tool(source, f"vmp-unpack{EXE}")
+    catalog = BIN / "vmp-unpack" / "catalog"
+    if catalog.exists():
+        shutil.rmtree(catalog)
+    shutil.copytree(work / "catalog", catalog)
 
 
 def x86rc_sources() -> list[str]:

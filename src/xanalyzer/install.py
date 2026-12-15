@@ -18,6 +18,14 @@ SKILLS_DIR = "skills"
 SKILL_PREFIX = "xanalyzer"
 LEGACY_PREFIX = "xanalyzer-"
 _NAME_RE = re.compile(r"(?m)^name:\s*(\S+)\s*$")
+TOOLS = (
+    ("fast-decomp.exe", True),
+    ("xa-emu.exe", True),
+    ("rust_ASC.exe", False),
+    ("vmp-unpack.exe", False),
+    ("unthemidator.exe", False),
+)
+TOOL_DATA = ("catalog.json", "catalog_32.json", "modules", "vmp-unpack")
 
 
 def default_mcp_path() -> Path:
@@ -96,6 +104,107 @@ def install_mcp(
         "warning": warning,
         "entry": entry,
         "merged": document,
+    }
+
+
+def _tools_bin(source: Path) -> Path:
+    source = Path(source).expanduser()
+    if (source / "bin").is_dir():
+        return source / "bin"
+    if (source / "fast-decomp.exe").is_file():
+        return source
+    raise XaError(
+        f"tools not found: {source / 'bin'} or {source / 'fast-decomp.exe'}",
+        code="install.tools",
+    )
+
+
+def inspect_tools(repo: Path) -> dict[str, Any]:
+    repo = Path(repo).expanduser()
+    bin_dir = repo / "bin"
+    tools = []
+    for name, required in TOOLS:
+        path = bin_dir / name
+        tools.append(
+            {"name": name, "required": required, "path": str(path), "present": path.is_file()}
+        )
+    missing_required = [row["name"] for row in tools if row["required"] and not row["present"]]
+    return {
+        "ok": not missing_required,
+        "repo": str(repo),
+        "bin": str(bin_dir),
+        "tools": tools,
+        "missing_required": missing_required,
+        "missing_optional": [
+            row["name"] for row in tools if not row["required"] and not row["present"]
+        ],
+    }
+
+
+def install_tools(
+    source: Path,
+    repo: Path,
+    *,
+    check: bool = False,
+    force: bool = False,
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    """Copy native tools from a checkout or bundle into ``<repo>/bin``."""
+    source = Path(source).expanduser()
+    repo = Path(repo).expanduser()
+    if check:
+        try:
+            source_label: str | None = str(_tools_bin(source))
+        except XaError:
+            source_label = None
+        return {"dry_run": dry_run, "source": source_label, **inspect_tools(repo)}
+
+    source_bin = _tools_bin(source)
+    missing_required = [
+        name for name, required in TOOLS if required and not (source_bin / name).is_file()
+    ]
+    if missing_required:
+        raise XaError(
+            f"required tools missing under {source_bin}: {', '.join(missing_required)}",
+            code="install.tools",
+        )
+
+    entries = [(name, source_bin / name) for name, _ in TOOLS if (source_bin / name).is_file()]
+    entries += [(name, source_bin / name) for name in TOOL_DATA if (source_bin / name).exists()]
+    target = repo / "bin"
+    installed = []
+    missing = [name for name, required in TOOLS if not required and not (source_bin / name).exists()]
+    if target.resolve() != source_bin.resolve():
+        existing = [target / name for name, _ in entries if (target / name).exists()]
+        if existing and not force:
+            joined = ", ".join(str(path) for path in existing)
+            raise XaError(f"already installed: {joined}; rerun with --force", code="install.tools")
+        try:
+            if not dry_run:
+                target.mkdir(parents=True, exist_ok=True)
+            for name, origin in entries:
+                dest = target / name
+                action = "would-install"
+                if not dry_run:
+                    if dest.exists():
+                        _remove(dest)
+                    if origin.is_dir():
+                        shutil.copytree(origin, dest)
+                    else:
+                        shutil.copy2(origin, dest)
+                    action = "installed"
+                installed.append({"name": name, "path": str(dest), "action": action})
+        except OSError as exc:
+            raise XaError(f"tool install failed: {exc}", code="install.tools") from exc
+
+    return {
+        "ok": True,
+        "dry_run": dry_run,
+        "repo": str(repo),
+        "source": str(source_bin),
+        "bin": str(target),
+        "installed": installed,
+        "missing": missing,
     }
 
 

@@ -187,7 +187,10 @@ class Toolchain:
     # -- features --------------------------------------------------------
     def _compute_features(self) -> dict[str, bool]:
         s = self.settings
-        vmp_catalog = s.repo / "3rdparty" / "vmp-lazy-unpack" / "catalog"
+        vmp_catalog = _first_dir(
+            s.repo / "bin" / "vmp-unpack" / "catalog",
+            s.repo / "3rdparty" / "vmp-lazy-unpack" / "catalog",
+        )
         unthemidator_dir = (
             self.tools["unthemidator"].path.parent
             if self.tools["unthemidator"].path
@@ -202,6 +205,7 @@ class Toolchain:
             "emu_pe": emu_pe,
             "emu_unicorn": importlib.util.find_spec("unicorn") is not None,
             "pe_unpack_vmp": self.tools["vmp-unpack"].status == "ok"
+            and vmp_catalog is not None
             and (vmp_catalog / "catalog.json").is_file()
             and (vmp_catalog / "ntdll.dll").is_file(),
             "pe_unpack_themida": self.tools["unthemidator"].status == "ok"
@@ -264,6 +268,10 @@ class Toolchain:
 
 def is_ok(tools: list[dict]) -> bool:
     return all(t["status"] == "ok" for t in tools if t["required"])
+
+
+def _first_dir(*candidates: Path) -> Path | None:
+    return next((path for path in candidates if path.is_dir()), None)
 
 
 def _first_line(text: str) -> str:

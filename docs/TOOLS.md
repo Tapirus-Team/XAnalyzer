@@ -9,12 +9,21 @@ python scripts/build_tools.py --only fast-decomp,xa-emu
 python scripts/build_tools.py --rebuild       # 强制重编 unthemidator 等
 ```
 
+`uvx` 安装的包不携带 native 工具。从源码仓库或含 `bin/` 的 bundle 复制到数据根目录：
+
+```powershell
+uvx --from git+https://github.com/Tapirus-Team/XAnalyzer xa install tools --from .
+uvx --from git+https://github.com/Tapirus-Team/XAnalyzer xa install tools --check
+```
+
+安装目标是 `Settings.repo/bin`（uvx 默认 `~/.xanalyzer/bin`）；`--force` 覆盖已有文件，`--dry-run` 只打印计划。
+
 | feature | 依赖 | 缺失后果 |
 | --- | --- | --- |
 | `native_decompile` | `bin/fast-decomp.exe` | `decompile:open` 记 NOT_RUN |
 | `emu_pe` | `bin/xa-emu.exe` 且 `--capabilities --json` 返回 `pe=true` | xa-emu 的 PE 模拟不可用，code 模式仍可用 |
 | `emu_unicorn` | Python 包 `unicorn` | PE32、`--bits 32` 与 xa-emu `unsupported` 回退记 NOT_RUN |
-| `pe_unpack_vmp` | `bin/vmp-unpack.exe` + `3rdparty/vmp-lazy-unpack/catalog/{catalog.json,ntdll.dll}` | `unpack.vmp_unavailable` |
+| `pe_unpack_vmp` | `bin/vmp-unpack.exe` + `bin/vmp-unpack/catalog/{catalog.json,ntdll.dll}`（源码仓库缺失时回退 `3rdparty/vmp-lazy-unpack/catalog`） | `unpack.vmp_unavailable` |
 | `pe_unpack_themida` | `bin/unthemidator.exe` 且其目录下有 `catalog.json`、`catalog_32.json` | `unpack.themida_unavailable` |
 | `tvm_devirt` | `.venvs/tvm` 能 import `capstone`、`llvmlite` | TVM stage 记 NOT_RUN |
 | `android` | `bin/rust_ASC.exe` | `apk.unavailable` |
@@ -59,7 +68,7 @@ required：`fast-decomp`、`xa-emu`、`yara-x`、Python 依赖（`lief`、`capst
 
 ## 3. vmp-unpack
 
-- 构建：`cargo build --release`（`.cargo/config.toml` 把 target 目录重定向到 `artifacts/release/`），依赖 git 版 `x86rc-emu`（`Cargo.lock` 钉住 `d9f9995`）；`catalog/catalog.json` 与 `ntdll.dll` 必须已在仓库内。
+- 构建：脚本把 `3rdparty/vmp-lazy-unpack` 复制到 `build/vmp-lazy-unpack`，把 `project_root()` 改成 `<exe>/vmp-unpack` 后执行 `cargo build --release`，依赖 git 版 `x86rc-emu`（`Cargo.lock` 钉住 `d9f9995`）；catalog 复制到 `bin/vmp-unpack/catalog/`。这样二进制可以随 `xa install tools` 搬走，不再依赖编译期源码路径。
 - 关键参数：`vmp-unpack <sample> <out> [--32bit] [--verbose]`；适配器在 PE32 时自动加 `--32bit`，`xa unpack --trace` 时加 `--verbose`，cwd 设为 `artifacts/unpack/vmp`。
 - 坑：
   - 没有 `--help`/`--version`：`--help` 会被判为未知参数；`xa doctor` 只检查“文件存在且可执行”，版本记 `unknown`，不要跑 `--help` 探活。
@@ -69,7 +78,7 @@ required：`fast-decomp`、`xa-emu`、`yara-x`、Python 依赖（`lief`、`capst
   - 不 devirtualize；wrapper/encoded import 的线索在 dump 的 `.idata`/`.devirt` 节与反编译阶段。
   - `.fptable` 是 UCRT 的函数指针缓存节（Windows SDK 10.0.26100 起），**不是**保护器特征，不要加进 protector 规则；常见打包布局是原始节 `raw_size==0` + 匿名可执行节 + 入口落在匿名节（triage 记为 `generic-packer`，route 为 `unsupported`，不指家族）。
   - `vmp-unpack` 的成功判据是模拟执行进入被写过的 packed range（`EmulationReachedUnpackedEntry`），没有 VMProtect 签名检查，版本一律 `unknown`；dump 通过只表示“认领成功”。真正入口看 `--trace` 的 `trace_*/events.jsonl`，wrapper 写进 `summary.oep` 与 stage summary（`OEP 0x… (from trace)`）；dump 的 `AddressOfEntryPoint` 仍是壳 stub。
-  - `Catalog::open` 的 project root 来自编译期 `CARGO_MANIFEST_DIR`，仓库移动后要重新构建，不能只拷二进制。
+  - catalog 查找的是 exe 同级的 `vmp-unpack/catalog/`（`project_root()` 指向 `<exe>/vmp-unpack`），因此 `xa install tools` 必须把 `vmp-unpack/` 目录一起复制。
 
 ## 4. unthemidator
 
@@ -154,7 +163,7 @@ required：`fast-decomp`、`xa-emu`、`yara-x`、Python 依赖（`lief`、`capst
 
 | 变量 | 作用 |
 | --- | --- |
-| `XA_HOME` | 仓库根目录 |
+| `XA_HOME` | 数据根目录（源码仓库根；uvx 安装默认 `~/.xanalyzer`） |
 | `XA_WORKSPACES` | workspace 根目录 |
 | `XA_FASTDECOMP` / `XA_RUST_ASC` / `XA_VMP_UNPACK` / `XA_UNTHEMIDATOR` / `XA_EMU` | 覆盖对应工具路径 |
 | `XA_GHIDRA` / `GHIDRA_HOME` / `GHIDRA_INSTALL_DIR` | Ghidra 安装目录；都未设置时首次 PE32 反编译下载到 `tools/ghidra/`。无 JDK 21+ 时同样自动下载 Temurin 21 到 `tools/jdk/` |
