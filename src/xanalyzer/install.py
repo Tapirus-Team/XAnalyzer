@@ -1,0 +1,209 @@
+"""Install the MCP server entry and the bundled agent skill."""
+
+from __future__ import annotations
+
+import json
+import re
+import shutil
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+from .errors import XaError
+from .util import read_json, write_json
+
+MCP_TIMEOUT_MS = 600_000
+SKILLS_DIR = "skills"
+SKILL_PREFIX = "xanalyzer"
+LEGACY_PREFIX = "xanalyzer-"
+_NAME_RE = re.compile(r"(?m)^name:\s*(\S+)\s*$")
+
+
+def default_mcp_path() -> Path:
+    return Path.home() / ".omp" / "agent" / "mcp.json"
+
+
+def default_skills_dir() -> Path:
+    return Path.home() / ".omp" / "agent" / "skills"
+
+
+def mcp_entry(*, python: Path, repo: Path) -> dict[str, Any]:
+    return {
+        "type": "stdio",
+        "command": str(python),
+        "args": ["-m", "xanalyzer.mcp_server"],
+        "env": {"XA_HOME": str(repo)},
+        "timeout": MCP_TIMEOUT_MS,
+    }
+
+
+def install_mcp(
+    path: Path,
+    *,
+    python: Path,
+    repo: Path,
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    """Merge the xanalyzer entry into mcp.json, preserving other servers."""
+    path = Path(path).expanduser()
+    document: dict[str, Any] = {}
+    if path.exists():
+        try:
+            loaded = read_json(path)
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise XaError(f"cannot read {path}: {exc}", code="install.mcp") from exc
+        if not isinstance(loaded, dict):
+            raise XaError(f"{path} must contain a JSON object", code="install.mcp")
+        document = loaded
+
+    servers = document.setdefault("mcpServers", {})
+    if not isinstance(servers, dict):
+        raise XaError(f"{path}: mcpServers must be an object", code="install.mcp")
+
+    others = sorted(name for name in servers if name != "xanalyzer")
+    entry = mcp_entry(python=python, repo=repo)
+    servers["xanalyzer"] = entry
+
+    backup: Path | None = None
+    try:
+        if path.exists() and not dry_run:
+            backup = path.with_name(f"{path.name}.bak-{datetime.now():%Y%m%d-%H%M%S}")
+            shutil.copy2(path, backup)
+        if not dry_run:
+            write_json(path, document)
+    except OSError as exc:
+        raise XaError(f"cannot write {path}: {exc}", code="install.mcp") from exc
+
+    return {
+        "ok": True,
+        "path": str(path),
+        "dry_run": dry_run,
+        "backup": str(backup) if backup else None,
+        "other_servers": others,
+        "redundant": [name for name in others if name in {"fast-decomp", "rust_ASC"}],
+        "entry": entry,
+        "merged": document,
+    }
+
+
+def _source_skills(repo: Path) -> list[Path]:
+    root = Path(repo) / SKILLS_DIR
+    if not root.is_dir():
+        raise XaError(f"skills directory not found: {root}", code="install.skills")
+    skills = sorted(
+        child for child in root.iterdir() if child.is_dir() and child.name.startswith(SKILL_PREFIX)
+    )
+    if not skills:
+        raise XaError(f"no {SKILL_PREFIX}* skill under {root}", code="install.skills")
+    return skills
+
+
+def _skill_name(skill: Path) -> str | None:
+    skill_md = skill / "SKILL.md"
+    if not skill_md.is_file():
+        return None
+    match = _NAME_RE.search(skill_md.read_text(encoding="utf-8"))
+    return match.group(1) if match else None
+
+
+def _legacy_dirs(target: Path) -> list[Path]:
+    if not target.is_dir():
+        return []
+    return sorted(
+        child for child in target.iterdir() if child.is_dir() and child.name.startswith(LEGACY_PREFIX)
+    )
+
+
+def inspect_skills(repo: Path, target: Path) -> dict[str, Any]:
+    """Report source frontmatter, installed state, and legacy top-level skills."""
+    repo = Path(repo).expanduser()
+    target = Path(target).expanduser()
+    skills = _source_skills(repo)
+    target_valid = not (target.exists() and not target.is_dir())
+    rows = []
+    for skill in skills:
+        name = _skill_name(skill)
+        rows.append(
+            {
+                "name": skill.name,
+                "frontmatter_name": name,
+                "valid": name == skill.name,
+                "installed": (target / skill.name / "SKILL.md").is_file(),
+            }
+        )
+    legacy = [path.name for path in _legacy_dirs(target)]
+    return {
+        "ok": target_valid and all(row["valid"] for row in rows) and not legacy,
+        "repo": str(repo),
+        "target": str(target),
+        "target_valid": target_valid,
+        "skills": rows,
+        "legacy": legacy,
+    }
+
+
+def _remove(path: Path) -> None:
+    if path.is_dir() and not path.is_symlink():
+        shutil.rmtree(path)
+    else:
+        path.unlink()
+
+
+def install_skills(
+    repo: Path,
+    target: Path,
+    *,
+    check: bool = False,
+    force: bool = False,
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    """Copy skills/xanalyzer* into target and remove legacy top-level skills."""
+    repo = Path(repo).expanduser()
+    target = Path(target).expanduser()
+    if check:
+        return {"dry_run": dry_run, **inspect_skills(repo, target)}
+
+    skills = _source_skills(repo)
+    invalid = [skill.name for skill in skills if _skill_name(skill) != skill.name]
+    if invalid:
+        raise XaError(
+            f"invalid skill frontmatter: {', '.join(invalid)}",
+            code="install.skills",
+            detail={"skills": invalid},
+        )
+    if target.exists() and not target.is_dir():
+        raise XaError(f"skills target is not a directory: {target}", code="install.skills")
+
+    existing = [target / skill.name for skill in skills if (target / skill.name).exists()]
+    if existing and not force:
+        joined = ", ".join(str(path) for path in existing)
+        raise XaError(f"already installed: {joined}; rerun with --force", code="install.skills")
+
+    legacy = _legacy_dirs(target)
+    installed = []
+    try:
+        if not dry_run:
+            target.mkdir(parents=True, exist_ok=True)
+            for stale in legacy:
+                _remove(stale)
+        for skill in skills:
+            dest = target / skill.name
+            if dry_run:
+                installed.append({"name": skill.name, "path": str(dest), "action": "would-install"})
+                continue
+            if dest.exists():
+                _remove(dest)
+            shutil.copytree(skill, dest)
+            installed.append({"name": skill.name, "path": str(dest), "action": "installed"})
+    except OSError as exc:
+        raise XaError(f"skill install failed: {exc}", code="install.skills") from exc
+
+    return {
+        "ok": True,
+        "dry_run": dry_run,
+        "repo": str(repo),
+        "target": str(target),
+        "installed": installed,
+        "legacy": [path.name for path in legacy],
+        "removed_legacy": [] if dry_run else [path.name for path in legacy],
+    }

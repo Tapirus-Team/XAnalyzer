@@ -58,7 +58,7 @@ flowchart LR
 
 ## Requirements
 
-- Windows x64 (primary platform; the scripts are PowerShell). Python 3.12+ and `uv`.
+- Windows x64 only for now; macOS/Linux are not supported yet. Python 3.12+ and `uv`; the build scripts are PowerShell.
 - Rust toolchain and CMake/MSVC to build the vendored binaries (`scripts/build_tools.ps1`).
 - Git submodules: the APK backend pins `radguard` under `3rdparty/rust_ASC`.
 - JDK 21+ for the Ghidra PE32 backend. When no suitable JDK is found, the first PE32 decompile downloads Temurin 21 into `tools/jdk/`.
@@ -116,30 +116,32 @@ Path resolution order is environment variable > `config/xanalyzer.toml` > auto-d
 ## MCP server
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File scripts/install_mcp.ps1 -DryRun   # preview the merge
-powershell -ExecutionPolicy Bypass -File scripts/install_mcp.ps1           # write ~/.omp/agent/mcp.json
+uv run xa install mcp --dry-run   # preview the merge
+uv run xa install mcp             # write ~/.omp/agent/mcp.json
 ```
 
-The entry written by the script:
+The entry written by the installer:
 
 ```json
 {"type": "stdio",
- "command": "<repo>\\.venv\\Scripts\\python.exe",
+ "command": "<python>",
  "args": ["-m", "xanalyzer.mcp_server"],
  "env": {"XA_HOME": "<repo>"},
  "timeout": 600000}
 ```
 
-The script backs up the existing `mcp.json` as `mcp.json.bak-<timestamp>` and leaves other servers untouched. It does not delete standalone `fast-decomp` / `rust_ASC` entries, but XAnalyzer already proxies those capabilities, so mounting both duplicates tools.
+The installer backs up the existing `mcp.json` as `mcp.json.bak-<timestamp>` and leaves other servers untouched. It does not delete standalone `fast-decomp` / `rust_ASC` entries, but XAnalyzer already proxies those capabilities, so mounting both duplicates tools.
 
 17 tools: `xa_doctor`, `xa_init`, `xa_status`, `xa_triage`, `xa_route`, `xa_strings`, `xa_unpack`, `xa_devirt`, `xa_emu`, `xa_fd`, `xa_apk`, `xa_yara_suggest`, `xa_yara_compile`, `xa_yara_scan`, `xa_yara_validate`, `xa_report`, `xa_pipeline`.
 
 ## Skills
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File scripts/install_skills.ps1 -Check
-powershell -ExecutionPolicy Bypass -File scripts/install_skills.ps1
+uv run xa install skills --check
+uv run xa install skills
 ```
+
+The installer copies `skills/xanalyzer*`; it removes legacy top-level `xanalyzer-*` skills and leaves other skills untouched.
 
 One entry skill plus ten on-demand references (`skills/README.md`): `xanalyzer` is the only entry point; stage details live in `skills/xanalyzer/references/` and are loaded according to `stopped_at` / route.
 
@@ -160,7 +162,7 @@ rules/             protector YARA rules
 config/            config example
 docs/              ARCHITECTURE.md, WORKFLOW.md, TOOLS.md
 skills/            agent skill and references
-scripts/           bootstrap, build_tools, install_mcp, install_skills, check_env
+scripts/           bootstrap, build_tools, check_env
 tests/             unit tests and sample-gated integration tests
 ```
 
@@ -287,7 +289,7 @@ flowchart LR
 
 ## 环境要求
 
-- Windows x64（主平台；脚本是 PowerShell）。Python 3.12+ 与 `uv`。
+- 目前仅支持 Windows x64；macOS/Linux 暂不支持。Python 3.12+ 与 `uv`；构建脚本仍为 PowerShell。
 - Rust 工具链与 CMake/MSVC，用于构建 3rdparty 二进制（`scripts/build_tools.ps1`）。
 - Git 子模块：APK 后端在 `3rdparty/rust_ASC` 下钉住 `radguard`。
 - Ghidra PE32 后端需要 JDK 21+；没有合适 JDK 时，首次 PE32 反编译会自动下载 Temurin 21 到 `tools/jdk/`。
@@ -345,30 +347,32 @@ uv run xa doctor --json
 ## MCP 服务
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File scripts/install_mcp.ps1 -DryRun   # 先看合并结果
-powershell -ExecutionPolicy Bypass -File scripts/install_mcp.ps1           # 写 ~/.omp/agent/mcp.json
+uv run xa install mcp --dry-run   # 先看合并结果
+uv run xa install mcp             # 写 ~/.omp/agent/mcp.json
 ```
 
-脚本写入的条目：
+安装器写入的条目：
 
 ```json
 {"type": "stdio",
- "command": "<repo>\\.venv\\Scripts\\python.exe",
+ "command": "<python>",
  "args": ["-m", "xanalyzer.mcp_server"],
  "env": {"XA_HOME": "<repo>"},
  "timeout": 600000}
 ```
 
-脚本会先备份 `mcp.json` 为 `mcp.json.bak-<timestamp>`，其它 server 原样保留。它不会删除独立的 `fast-decomp` / `rust_ASC` 条目，但 XAnalyzer 已代理同样能力，重复挂载会得到重复工具。
+安装器会先备份 `mcp.json` 为 `mcp.json.bak-<timestamp>`，其它 server 原样保留。它不会删除独立的 `fast-decomp` / `rust_ASC` 条目，但 XAnalyzer 已代理同样能力，重复挂载会得到重复工具。
 
 17 个工具：`xa_doctor`、`xa_init`、`xa_status`、`xa_triage`、`xa_route`、`xa_strings`、`xa_unpack`、`xa_devirt`、`xa_emu`、`xa_fd`、`xa_apk`、`xa_yara_suggest`、`xa_yara_compile`、`xa_yara_scan`、`xa_yara_validate`、`xa_report`、`xa_pipeline`。
 
 ## Skills
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File scripts/install_skills.ps1 -Check
-powershell -ExecutionPolicy Bypass -File scripts/install_skills.ps1
+uv run xa install skills --check
+uv run xa install skills
 ```
+
+安装器只复制 `skills/xanalyzer*`；它清理目标目录里旧的顶层 `xanalyzer-*` skill，不动其它 skill。
 
 一个入口 skill 加十份按需参考手册（`skills/README.md`）：`xanalyzer` 是唯一入口；阶段细节在 `skills/xanalyzer/references/`，由 `stopped_at` / 路由决定加载哪一份。
 
@@ -389,7 +393,7 @@ rules/             保护器 YARA 规则
 config/            配置示例
 docs/              ARCHITECTURE.md、WORKFLOW.md、TOOLS.md
 skills/            agent skill 与参考手册
-scripts/           bootstrap、build_tools、install_mcp、install_skills、check_env
+scripts/           bootstrap、build_tools、check_env
 tests/             单元测试与样本门控集成测试
 ```
 

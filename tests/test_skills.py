@@ -72,17 +72,3 @@ def test_readme_lists_every_entry():
     assert "`xanalyzer`" in text
     for name in EXPECTED_REFERENCES:
         assert f"`{name}.md`" in text
-
-
-def test_install_scripts_expose_check_and_dry_run():
-    skills_ps1 = (ROOT / "scripts" / "install_skills.ps1").read_text(encoding="utf-8")
-    assert "[switch]$Check" in skills_ps1
-    assert "[switch]$Force" in skills_ps1
-    assert 'Where-Object { $_.Name -like "xanalyzer*" }' in skills_ps1
-    assert "legacy" in skills_ps1.lower()
-
-    mcp_ps1 = (ROOT / "scripts" / "install_mcp.ps1").read_text(encoding="utf-8")
-    assert "[switch]$DryRun" in mcp_ps1
-    assert "mcpServers.xanalyzer" in mcp_ps1
-    assert "xanalyzer.mcp_server" in mcp_ps1
-    assert ".bak-" in mcp_ps1

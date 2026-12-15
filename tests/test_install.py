@@ -1,0 +1,125 @@
+"""MCP and skill installers."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from xanalyzer import install
+from xanalyzer.errors import XaError
+
+
+def _repo_with_skill(tmp_path: Path, declared: str = "xanalyzer") -> Path:
+    repo = tmp_path / "repo"
+    skill = repo / "skills" / "xanalyzer"
+    skill.mkdir(parents=True)
+    (skill / "SKILL.md").write_text(
+        f"---\nname: {declared}\ndescription: test skill\n---\n",
+        encoding="utf-8",
+    )
+    return repo
+
+
+def test_mcp_merge_preserves_other_servers(tmp_path):
+    repo = tmp_path / "repo"
+    python = tmp_path / "python.exe"
+    path = tmp_path / "mcp.json"
+    original = json.dumps({"mcpServers": {"other": {"command": "other"}}})
+    path.write_text(original, encoding="utf-8")
+
+    result = install.install_mcp(path, python=python, repo=repo)
+
+    data = json.loads(path.read_text(encoding="utf-8"))
+    assert data["mcpServers"]["other"] == {"command": "other"}
+    assert data["mcpServers"]["xanalyzer"] == {
+        "type": "stdio",
+        "command": str(python),
+        "args": ["-m", "xanalyzer.mcp_server"],
+        "env": {"XA_HOME": str(repo)},
+        "timeout": install.MCP_TIMEOUT_MS,
+    }
+    assert result["other_servers"] == ["other"]
+    assert result["backup"] is not None
+    assert Path(result["backup"]).read_text(encoding="utf-8") == original
+    assert not path.read_bytes().startswith(b"\xef\xbb\xbf")
+
+
+def test_mcp_dry_run_does_not_write(tmp_path):
+    path = tmp_path / "mcp.json"
+    result = install.install_mcp(
+        path, python=tmp_path / "python.exe", repo=tmp_path, dry_run=True
+    )
+
+    assert result["dry_run"] is True
+    assert result["entry"]["args"] == ["-m", "xanalyzer.mcp_server"]
+    assert not path.exists()
+
+
+def test_mcp_rejects_invalid_json(tmp_path):
+    path = tmp_path / "mcp.json"
+    path.write_text("{not json", encoding="utf-8")
+
+    with pytest.raises(XaError):
+        install.install_mcp(path, python=tmp_path / "python.exe", repo=tmp_path)
+
+
+def test_skills_install_and_force(tmp_path):
+    repo = _repo_with_skill(tmp_path)
+    target = tmp_path / "installed"
+
+    result = install.install_skills(repo, target)
+
+    assert result["ok"] is True
+    assert (target / "xanalyzer" / "SKILL.md").is_file()
+    assert result["installed"][0]["action"] == "installed"
+    with pytest.raises(XaError):
+        install.install_skills(repo, target)
+    assert install.install_skills(repo, target, force=True)["ok"] is True
+
+
+def test_skills_check_reports_legacy(tmp_path):
+    repo = _repo_with_skill(tmp_path)
+    target = tmp_path / "installed"
+    (target / "xanalyzer-old").mkdir(parents=True)
+
+    result = install.install_skills(repo, target, check=True)
+
+    assert result["ok"] is False
+    assert result["legacy"] == ["xanalyzer-old"]
+
+
+def test_skills_dry_run_creates_nothing(tmp_path):
+    repo = _repo_with_skill(tmp_path)
+    target = tmp_path / "installed"
+
+    result = install.install_skills(repo, target, dry_run=True)
+
+    assert result["ok"] is True
+    assert result["installed"][0]["action"] == "would-install"
+    assert not target.exists()
+
+
+def test_skills_reject_bad_frontmatter(tmp_path):
+    repo = _repo_with_skill(tmp_path, declared="other")
+    target = tmp_path / "installed"
+
+    with pytest.raises(XaError):
+        install.install_skills(repo, target)
+    result = install.install_skills(repo, target, check=True)
+    assert result["ok"] is False
+    assert result["skills"][0]["valid"] is False
+
+
+def test_cli_install_mcp_dry_run(tmp_path, capsys):
+    from xanalyzer.cli import main
+
+    path = tmp_path / "mcp.json"
+    code = main(["install", "mcp", "--path", str(path), "--dry-run", "--json"])
+
+    assert code == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["dry_run"] is True
+    assert payload["entry"]["args"] == ["-m", "xanalyzer.mcp_server"]
+    assert not path.exists()

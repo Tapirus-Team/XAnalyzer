@@ -174,6 +174,27 @@ def build_parser() -> argparse.ArgumentParser:
     p_pipeline.add_argument("--ws-root", help="workspace root")
     p_pipeline.set_defaults(func=cmd_pipeline)
 
+    p_install = sub.add_parser(
+        "install",
+        help="install MCP config or the bundled agent skill",
+        epilog="Windows x64 only for now; macOS/Linux are not supported yet.",
+    )
+    install_sub = p_install.add_subparsers(dest="install_target", required=True)
+
+    p_install_mcp = install_sub.add_parser("mcp", help="merge the xanalyzer MCP entry")
+    _json_flag(p_install_mcp)
+    p_install_mcp.add_argument("--path", help="mcp.json (default: ~/.omp/agent/mcp.json)")
+    p_install_mcp.add_argument("--dry-run", action="store_true", help="print the merged JSON without writing")
+    p_install_mcp.set_defaults(func=cmd_install)
+
+    p_install_skills = install_sub.add_parser("skills", help="install the xanalyzer skill")
+    _json_flag(p_install_skills)
+    p_install_skills.add_argument("--path", help="skills directory (default: ~/.omp/agent/skills)")
+    p_install_skills.add_argument("--check", action="store_true", help="report installed/legacy skills without writing")
+    p_install_skills.add_argument("--force", action="store_true", help="overwrite an existing skill directory")
+    p_install_skills.add_argument("--dry-run", action="store_true", help="print the plan without writing")
+    p_install_skills.set_defaults(func=cmd_install)
+
     return parser
 
 
@@ -211,6 +232,63 @@ def cmd_pipeline(args: argparse.Namespace) -> int:
     )
     emit(args, result, human)
     return int(result.get("exit_code", 0))
+
+
+def cmd_install(args: argparse.Namespace) -> int:
+    from . import install as install_mod
+    from .config import Settings
+
+    repo = Settings.load().repo
+    if args.install_target == "mcp":
+        path = Path(args.path).expanduser() if args.path else install_mod.default_mcp_path()
+        result = install_mod.install_mcp(
+            path,
+            python=Path(sys.executable),
+            repo=repo,
+            dry_run=args.dry_run,
+        )
+        lines = [
+            f"mcp    : {result['path']}",
+            f"entry  : {result['entry']['command']} -m xanalyzer.mcp_server",
+            f"backup : {result['backup'] or 'none'}",
+            f"others : {', '.join(result['other_servers']) or 'none'}",
+        ]
+        if result["redundant"]:
+            lines.append(f"note   : standalone {', '.join(result['redundant'])} entries are redundant")
+        if args.dry_run:
+            lines.append("dry-run: no file written")
+            lines.append(json.dumps(result["merged"], ensure_ascii=False, indent=2))
+        emit(args, result, "\n".join(lines))
+        return 0
+
+    target = Path(args.path).expanduser() if args.path else install_mod.default_skills_dir()
+    result = install_mod.install_skills(
+        repo,
+        target,
+        check=args.check,
+        force=args.force,
+        dry_run=args.dry_run,
+    )
+    lines = [f"repo   : {result['repo']}", f"target : {result['target']}"]
+    if args.check:
+        for row in result["skills"]:
+            state = "installed" if row["installed"] else "not-installed"
+            flag = "ok" if row["valid"] else "BAD-FRONTMATTER"
+            lines.append(f"{row['name']:<12} {state:<14} {flag}")
+        if not result.get("target_valid", True):
+            lines.append(f"target is not a directory: {result['target']}")
+        for name in result["legacy"]:
+            lines.append(f"{name}  legacy-installed (removed on install)")
+    else:
+        for name in result["legacy"]:
+            prefix = "would remove" if result["dry_run"] else "removed"
+            lines.append(f"{prefix} legacy {name}")
+        for item in result["installed"]:
+            lines.append(f"{item['action']} {item['name']} -> {item['path']}")
+        if result["dry_run"]:
+            lines.append("dry-run: no files written")
+    emit(args, result, "\n".join(lines))
+    return 0 if result["ok"] else 1
 
 
 def cmd_yara(args: argparse.Namespace) -> int:

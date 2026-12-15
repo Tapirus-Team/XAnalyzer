@@ -39,10 +39,12 @@ skills/xanalyzer/
 ## 安装
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File scripts/install_skills.ps1 -Check   # 列出现状与待清理的旧 skill
-powershell -ExecutionPolicy Bypass -File scripts/install_skills.ps1          # 安装到 ~/.omp/agent/skills
-powershell -ExecutionPolicy Bypass -File scripts/install_skills.ps1 -Force   # 覆盖已存在目录
+uv run xa install skills --check   # 列出现状与待清理的旧 skill
+uv run xa install skills           # 安装到 ~/.omp/agent/skills
+uv run xa install skills --force   # 覆盖已存在目录
 ```
+
+当前仅支持 Windows x64；macOS/Linux 暂不支持。
 
 只复制 `skills/xanalyzer*`；安装时清理目标目录里旧的顶层 `xanalyzer-*` skill，不动其它 skill。
 
