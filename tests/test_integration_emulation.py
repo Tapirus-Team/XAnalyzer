@@ -1,6 +1,6 @@
 """xa-emu through the Python wrapper: fixtures, gates, diff.
 
-The binary must exist (scripts/build_tools.ps1); these tests are NOT_RUN
+The binary must exist (scripts/build_tools.py); these tests are NOT_RUN
 without it.
 """
 

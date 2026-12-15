@@ -19,7 +19,7 @@ def python_path(settings) -> Path:
     if py is None or not py.is_file():
         raise GateError(
             "tvm.python",
-            f"tvm venv python not found ({py}); run scripts/build_tools.ps1",
+            f"tvm venv python not found ({py}); run scripts/build_tools.py",
             result="not_run",
             code="tvm.python",
         )

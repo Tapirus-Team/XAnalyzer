@@ -5,8 +5,8 @@
 ## 构建
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File scripts/bootstrap.ps1      # venv + pip install -e . + 构建 3rdparty
-powershell -ExecutionPolicy Bypass -File scripts/build_tools.ps1 -Check
+python scripts/bootstrap.py          # venv + pip install -e . + 构建 3rdparty
+python scripts/build_tools.py --check
 uv run xa doctor --json
 ```
 

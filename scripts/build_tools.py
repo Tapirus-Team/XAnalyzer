@@ -1,0 +1,296 @@
+#!/usr/bin/env python3
+"""Build the bundled native tools and copy them into bin/."""
+
+from __future__ import annotations
+
+import argparse
+import os
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+BIN = ROOT / "bin"
+EXE = ".exe"
+YARA_PIN = "yara-x==1.23.0"
+LLVMLITE_PIN = "llvmlite==0.50.0"
+
+
+class BuildError(RuntimeError):
+    pass
+
+
+def run(argv: list[object], cwd: Path = ROOT, *, capture: bool = False) -> subprocess.CompletedProcess:
+    command = [str(part) for part in argv]
+    try:
+        result = subprocess.run(
+            command,
+            cwd=str(cwd),
+            text=True,
+            capture_output=capture,
+            check=False,
+        )
+    except FileNotFoundError as exc:
+        raise BuildError(f"{command[0]} not found") from exc
+    if result.returncode != 0 and not capture:
+        raise BuildError(f"{' '.join(command)} exited {result.returncode}")
+    return result
+
+
+def venv_python(repo: Path) -> Path:
+    return repo / ".venv" / "Scripts" / "python.exe"
+
+
+def copy_tool(source: Path, name: str) -> None:
+    if not source.is_file():
+        raise BuildError(f"{source} not found after build")
+    BIN.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(source, BIN / name)
+
+
+def build_fast_decomp() -> None:
+    work = ROOT / "3rdparty" / "fast-decomp"
+    run(["cargo", "build", "--release", "-p", "fd-cli"], work)
+    copy_tool(work / "target" / "release" / f"fast-decomp{EXE}", f"fast-decomp{EXE}")
+
+
+def build_rust_asc() -> None:
+    work = ROOT / "3rdparty" / "rust_ASC"
+    run(["git", "submodule", "update", "--init", "--recursive"], work)
+    run(["cargo", "build", "--release"], work)
+    copy_tool(work / "target" / "release" / f"rust_ASC{EXE}", f"rust_ASC{EXE}")
+
+
+def build_vmp_unpack() -> None:
+    work = ROOT / "3rdparty" / "vmp-lazy-unpack"
+    run(["cargo", "build", "--release"], work)
+    candidates = (
+        work / "artifacts" / "release" / f"vmp-unpack{EXE}",
+        work / "target" / "release" / f"vmp-unpack{EXE}",
+    )
+    source = next((path for path in candidates if path.is_file()), None)
+    if source is None:
+        raise BuildError(f"vmp-unpack{EXE} not found after build")
+    copy_tool(source, f"vmp-unpack{EXE}")
+
+
+def x86rc_sources() -> list[str]:
+    result = run(
+        ["cargo", "tree", "--manifest-path", str(ROOT / "tools" / "xa-emu" / "Cargo.toml")],
+        capture=True,
+    )
+    sources: set[str] = set()
+    for line in (result.stdout or "").splitlines():
+        if "x86rc-emu v" not in line:
+            continue
+        match = re.search(r"x86rc-emu v[0-9][^ ]* \(([^)]+)\)", line)
+        sources.add(match.group(1) if match else "crates.io/git")
+    return sorted(sources)
+
+
+def build_xa_emu() -> None:
+    work = ROOT / "tools" / "xa-emu"
+    try:
+        run(["cargo", "build", "--release"], work)
+    except BuildError:
+        print("    warning: xa-emu PE build failed; retrying --no-default-features (code-only)")
+        run(["cargo", "build", "--release", "--no-default-features"], work)
+        print("    warning: xa-emu is code-only: features.emu_pe will be false")
+    sources = x86rc_sources()
+    if len(sources) > 1:
+        raise BuildError(f"x86rc-emu resolved from multiple sources: {', '.join(sources)}")
+    if sources:
+        print(f"    ok: x86rc-emu source: {sources[0]}")
+    copy_tool(work / "target" / "release" / f"xa-emu{EXE}", f"xa-emu{EXE}")
+
+
+def _find_unthemidator(work: Path) -> Path | None:
+    build = work / "build"
+    if not build.is_dir():
+        return None
+    return next(build.rglob(f"unthemidator{EXE}"), None)
+
+
+def build_unthemidator(rebuild: bool) -> None:
+    work = ROOT / "3rdparty" / "unthemidator"
+    target = _find_unthemidator(work)
+    if target is None or rebuild:
+        run(
+            ["cmake", "-S", str(work), "-B", str(work / "build"), "-DCMAKE_BUILD_TYPE=Release"],
+            ROOT,
+        )
+        run(["cmake", "--build", str(work / "build"), "--config", "Release", "--parallel"], ROOT)
+        target = _find_unthemidator(work)
+    else:
+        print(f"    skip: reusing {target} (pass --rebuild to force)")
+    if target is None:
+        raise BuildError(f"unthemidator{EXE} not found after build")
+    copy_tool(target, f"unthemidator{EXE}")
+    static = work / "static"
+    if static.is_dir():
+        BIN.mkdir(parents=True, exist_ok=True)
+        for path in static.glob("*.json"):
+            shutil.copy2(path, BIN / path.name)
+
+
+def install_yara_x() -> None:
+    python = venv_python(ROOT)
+    if not python.is_file():
+        raise BuildError(f"venv python missing: {python} (run scripts/bootstrap.py)")
+    try:
+        run(["uv", "pip", "install", "--python", python, YARA_PIN], ROOT)
+    except BuildError:
+        print("    warning: wheel install failed; building yara-x from 3rdparty/yara-x/py")
+        run(
+            ["uv", "pip", "install", "--python", python, ROOT / "3rdparty" / "yara-x" / "py"],
+            ROOT,
+        )
+
+
+def resolve_msvc_bin() -> Path | None:
+    candidates = []
+    for variable in ("ProgramFiles(x86)", "ProgramFiles"):
+        base = os.environ.get(variable)
+        if base:
+            candidates.append(Path(base) / "Microsoft Visual Studio" / "Installer" / "vswhere.exe")
+    vswhere = next((path for path in candidates if path.is_file()), None)
+    if vswhere is None:
+        return None
+    result = run(
+        [vswhere, "-latest", "-products", "*", "-property", "installationPath"],
+        ROOT,
+        capture=True,
+    )
+    lines = (result.stdout or "").splitlines()
+    if not lines or not lines[0].strip():
+        return None
+    msvc_root = Path(lines[0].strip()) / "VC" / "Tools" / "MSVC"
+    if not msvc_root.is_dir():
+        return None
+    versions = sorted((path for path in msvc_root.iterdir() if path.is_dir()), key=lambda path: path.name, reverse=True)
+    if not versions:
+        return None
+    host = versions[0] / "bin" / "Hostx64" / "x64"
+    return host if host.is_dir() else None
+
+
+def install_tvm_venv() -> None:
+    venv = ROOT / ".venvs" / "tvm"
+    python = venv / "Scripts" / "python.exe"
+    if not python.is_file():
+        run(["uv", "venv", "--python", "3.13", venv], ROOT)
+    requirements = ROOT / "3rdparty" / "tvm-recover" / "requirements.txt"
+    run(
+        ["uv", "pip", "install", "--python", python, "-r", requirements, LLVMLITE_PIN, "z3-solver"],
+        ROOT,
+    )
+    msvc = resolve_msvc_bin()
+    if msvc is not None:
+        print(f"    ok: MSVC bin: {msvc} (export TVM_MSVC_BIN to use it)")
+    else:
+        print("    warning: MSVC bin not found: devirt verify will report NOT_RUN")
+
+
+CHECKS = (
+    ("fast-decomp", True, ["--version"]),
+    ("xa-emu", True, ["--version"]),
+    ("rust_ASC", False, ["--help"]),
+    ("vmp-unpack", False, None),
+    ("unthemidator", False, ["--help"]),
+)
+
+
+def check_binaries() -> int:
+    BIN.mkdir(parents=True, exist_ok=True)
+    missing_required = 0
+    for name, required, argv in CHECKS:
+        path = BIN / f"{name}{EXE}"
+        if not path.is_file():
+            label = "MISSING (required)" if required else "missing (optional)"
+            print(f"{name:<14} {label}")
+            if required:
+                missing_required += 1
+            continue
+        version = "unknown"
+        if argv:
+            try:
+                result = subprocess.run(
+                    [str(path), *argv],
+                    cwd=str(ROOT),
+                    capture_output=True,
+                    text=True,
+                    timeout=15,
+                    check=False,
+                )
+            except (OSError, subprocess.TimeoutExpired):
+                result = None
+            if result is not None:
+                lines = (result.stdout or "").splitlines() + (result.stderr or "").splitlines()
+                first = next((line.strip() for line in lines if line.strip()), "")
+                if first:
+                    version = first
+        print(f"{name:<14} ok    {version}")
+    return 1 if missing_required else 0
+
+
+REBUILD = False
+
+STEPS = (
+    ("fast-decomp", True, lambda: build_fast_decomp()),
+    ("xa-emu", True, lambda: build_xa_emu()),
+    ("yara-x", True, lambda: install_yara_x()),
+    ("rust_ASC", False, lambda: build_rust_asc()),
+    ("vmp-unpack", False, lambda: build_vmp_unpack()),
+    ("unthemidator", False, lambda: build_unthemidator(REBUILD)),
+    ("tvm-venv", False, lambda: install_tvm_venv()),
+)
+
+
+def main(argv: list[str] | None = None) -> int:
+    global REBUILD
+
+    parser = argparse.ArgumentParser(description="Build XAnalyzer's bundled native tools.")
+    parser.add_argument("--strict", action="store_true", help="fail when an optional tool is unavailable")
+    parser.add_argument("--check", action="store_true", help="only inspect bin/")
+    parser.add_argument("--rebuild", action="store_true", help="rebuild unthemidator even if it exists")
+    parser.add_argument("--only", action="append", default=[], help="comma-separated step names")
+    args = parser.parse_args(argv)
+    if os.name != "nt":
+        parser.error("XAnalyzer build scripts currently support Windows x64 only; macOS/Linux are not supported yet")
+    REBUILD = args.rebuild
+
+    BIN.mkdir(parents=True, exist_ok=True)
+    if args.check:
+        return check_binaries()
+
+    only = {item.strip() for group in args.only for item in group.split(",") if item.strip()}
+    failures: list[str] = []
+    for name, required, action in STEPS:
+        if only and name not in only:
+            print(f"    skip: {name} (not selected)")
+            continue
+        print(f"==> {name}")
+        try:
+            action()
+        except BuildError as exc:
+            print(f"    warning: {name} failed: {exc}")
+            if required:
+                print(f"\nbuild_tools failed: {name}", file=sys.stderr)
+                return 1
+            failures.append(name)
+        else:
+            print(f"    ok: {name}")
+
+    print(f"\nbin: {BIN}")
+    if failures:
+        print(f"warning: optional tools unavailable: {', '.join(failures)}")
+        print("warning: xa doctor will report the matching features as false; those stages must be NOT_RUN.")
+        if args.strict:
+            return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

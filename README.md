@@ -58,8 +58,8 @@ flowchart LR
 
 ## Requirements
 
-- Windows x64 only for now; macOS/Linux are not supported yet. Python 3.12+ and `uv`; the build scripts are PowerShell.
-- Rust toolchain and CMake/MSVC to build the vendored binaries (`scripts/build_tools.ps1`).
+- Windows x64 only for now; macOS/Linux are not supported yet. Python 3.12+ and `uv`; the build scripts are Python, but the native toolchain still needs MSVC.
+- Rust toolchain and CMake/MSVC to build the vendored binaries (`scripts/build_tools.py`).
 - Git submodules: the APK backend pins `radguard` under `3rdparty/rust_ASC`.
 - JDK 21+ for the Ghidra PE32 backend. When no suitable JDK is found, the first PE32 decompile downloads Temurin 21 into `tools/jdk/`.
 
@@ -67,11 +67,11 @@ flowchart LR
 
 ```powershell
 git submodule update --init --recursive   # radguard; without it the APK feature is NOT_RUN
-powershell -ExecutionPolicy Bypass -File scripts/bootstrap.ps1
+python scripts/bootstrap.py
 uv run xa doctor --json
 ```
 
-`bootstrap.ps1` creates `.venv`, installs this package, builds missing 3rdparty tools, and copies them to `bin/`. `xa doctor --json` is the source of truth for what can actually run.
+`bootstrap.py` creates `.venv`, installs this package, builds missing 3rdparty tools, and copies them to `bin/`. `xa doctor --json` is the source of truth for what can actually run.
 
 ## Commands
 
@@ -162,13 +162,13 @@ rules/             protector YARA rules
 config/            config example
 docs/              ARCHITECTURE.md, WORKFLOW.md, TOOLS.md
 skills/            agent skill and references
-scripts/           bootstrap, build_tools, check_env
+scripts/           bootstrap.py, build_tools.py, check_env.py
 tests/             unit tests and sample-gated integration tests
 ```
 
 ## Third-party libraries and tools
 
-Vendored sources are kept unmodified under `3rdparty/` and built into `bin/` by `scripts/build_tools.ps1`.
+Vendored sources are kept unmodified under `3rdparty/` and built into `bin/` by `scripts/build_tools.py`.
 
 ### Vendored sources (`3rdparty/`)
 
@@ -289,8 +289,8 @@ flowchart LR
 
 ## 环境要求
 
-- 目前仅支持 Windows x64；macOS/Linux 暂不支持。Python 3.12+ 与 `uv`；构建脚本仍为 PowerShell。
-- Rust 工具链与 CMake/MSVC，用于构建 3rdparty 二进制（`scripts/build_tools.ps1`）。
+- 目前仅支持 Windows x64；macOS/Linux 暂不支持。Python 3.12+ 与 `uv`；构建脚本为 Python，但 native 工具链仍需要 MSVC。
+- Rust 工具链与 CMake/MSVC，用于构建 3rdparty 二进制（`scripts/build_tools.py`）。
 - Git 子模块：APK 后端在 `3rdparty/rust_ASC` 下钉住 `radguard`。
 - Ghidra PE32 后端需要 JDK 21+；没有合适 JDK 时，首次 PE32 反编译会自动下载 Temurin 21 到 `tools/jdk/`。
 
@@ -298,11 +298,11 @@ flowchart LR
 
 ```powershell
 git submodule update --init --recursive   # radguard；缺失时 APK 能力为 NOT_RUN
-powershell -ExecutionPolicy Bypass -File scripts/bootstrap.ps1
+python scripts/bootstrap.py
 uv run xa doctor --json
 ```
 
-`bootstrap.ps1` 创建 `.venv`、安装本包、构建缺失的 3rdparty 工具并复制到 `bin/`。能否真正跑起来以 `xa doctor --json` 为准。
+`bootstrap.py` 创建 `.venv`、安装本包、构建缺失的 3rdparty 工具并复制到 `bin/`。能否真正跑起来以 `xa doctor --json` 为准。
 
 ## 常用命令
 
@@ -393,13 +393,13 @@ rules/             保护器 YARA 规则
 config/            配置示例
 docs/              ARCHITECTURE.md、WORKFLOW.md、TOOLS.md
 skills/            agent skill 与参考手册
-scripts/           bootstrap、build_tools、check_env
+scripts/           bootstrap.py、build_tools.py、check_env.py
 tests/             单元测试与样本门控集成测试
 ```
 
 ## 第三方库与工具索引
 
-`3rdparty/` 下的源码保持上游原样，由 `scripts/build_tools.ps1` 构建到 `bin/`。
+`3rdparty/` 下的源码保持上游原样，由 `scripts/build_tools.py` 构建到 `bin/`。
 
 ### 第三方源码（`3rdparty/`）
 

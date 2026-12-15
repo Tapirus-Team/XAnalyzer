@@ -1,12 +1,12 @@
 # 工具适配
 
-所有二进制由 `scripts/build_tools.ps1` 构建并复制到 `bin/`；`xa doctor` 探测后再决定能力开关。路径解析顺序：环境变量 > `config/xanalyzer.toml` > 自动发现 > 内置默认。
+所有二进制由 `scripts/build_tools.py` 构建并复制到 `bin/`；`xa doctor` 探测后再决定能力开关。路径解析顺序：环境变量 > `config/xanalyzer.toml` > 自动发现 > 内置默认。
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File scripts/build_tools.ps1            # 构建缺失工具
-powershell -ExecutionPolicy Bypass -File scripts/build_tools.ps1 -Check     # 只检查已存在的二进制
-powershell -ExecutionPolicy Bypass -File scripts/build_tools.ps1 -Only fast-decomp,xa-emu
-powershell -ExecutionPolicy Bypass -File scripts/build_tools.ps1 -Rebuild   # 强制重编 unthemidator 等
+python scripts/build_tools.py                 # 构建缺失工具
+python scripts/build_tools.py --check         # 只检查已存在的二进制
+python scripts/build_tools.py --only fast-decomp,xa-emu
+python scripts/build_tools.py --rebuild       # 强制重编 unthemidator 等
 ```
 
 | feature | 依赖 | 缺失后果 |
