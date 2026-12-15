@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sysconfig
 import zipfile
 from pathlib import Path
 
@@ -18,7 +19,16 @@ FORMAT_ELF = "ELF"
 FORMAT_APK = "APK"
 FORMAT_UNKNOWN = "unknown"
 
-PROTECTOR_RULES = Path(__file__).resolve().parents[2] / "rules" / "protectors.yara"
+
+def _protector_rules() -> Path:
+    source = Path(__file__).resolve().parents[2] / "rules" / "protectors.yara"
+    if source.is_file():
+        return source
+    # The wheel installs rules under <prefix>/share/xanalyzer; a source checkout wins.
+    return Path(sysconfig.get_path("data")) / "share" / "xanalyzer" / "rules" / "protectors.yara"
+
+
+PROTECTOR_RULES = _protector_rules()
 
 PE_MACHINES = {
     0x8664: ("x86-64", 64),

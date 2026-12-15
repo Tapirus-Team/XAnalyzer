@@ -35,6 +35,7 @@ package-dir = { "" = "src" }
 where = ["src"]
 
 [tool.setuptools.data-files]
+"share/xanalyzer/rules" = ["rules/protectors.yara"]
 "share/xanalyzer/skills/xanalyzer" = ["skills/xanalyzer/SKILL.md"]
 "share/xanalyzer/skills/xanalyzer/references" = [
     "skills/xanalyzer/references/analysis.md",

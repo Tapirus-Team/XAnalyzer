@@ -41,6 +41,7 @@ def test_mcp_merge_preserves_other_servers(tmp_path):
         "timeout": install.MCP_TIMEOUT_MS,
     }
     assert result["other_servers"] == ["other"]
+    assert result["warning"] is None
     assert result["backup"] is not None
     assert Path(result["backup"]).read_text(encoding="utf-8") == original
     assert not path.read_bytes().startswith(b"\xef\xbb\xbf")
@@ -55,6 +56,17 @@ def test_mcp_dry_run_does_not_write(tmp_path):
     assert result["dry_run"] is True
     assert result["entry"]["args"] == ["-m", "xanalyzer.mcp_server"]
     assert not path.exists()
+
+
+def test_mcp_warns_on_uvx_interpreter(tmp_path):
+    python = tmp_path / "uv" / "cache" / "archive-v0" / "hash" / "python.exe"
+
+    result = install.install_mcp(
+        tmp_path / "mcp.json", python=python, repo=tmp_path, dry_run=True
+    )
+
+    assert result["warning"] is not None
+    assert "ephemeral" in result["warning"]
 
 
 def test_mcp_rejects_invalid_json(tmp_path):

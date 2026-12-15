@@ -255,6 +255,8 @@ def cmd_install(args: argparse.Namespace) -> int:
             f"backup : {result['backup'] or 'none'}",
             f"others : {', '.join(result['other_servers']) or 'none'}",
         ]
+        if result.get("warning"):
+            lines.append(f"warning: {result['warning']}")
         if result["redundant"]:
             lines.append(f"note   : standalone {', '.join(result['redundant'])} entries are redundant")
         if args.dry_run:

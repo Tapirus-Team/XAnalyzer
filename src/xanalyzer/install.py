@@ -28,6 +28,11 @@ def default_skills_dir() -> Path:
     return Path.home() / ".omp" / "agent" / "skills"
 
 
+def _ephemeral_python(python: Path) -> bool:
+    # uvx installs interpreters under uv/cache/archive-v0; that cache is disposable.
+    return "archive-v0" in {part.lower() for part in Path(python).parts}
+
+
 def mcp_entry(*, python: Path, repo: Path) -> dict[str, Any]:
     return {
         "type": "stdio",
@@ -64,6 +69,12 @@ def install_mcp(
     others = sorted(name for name in servers if name != "xanalyzer")
     entry = mcp_entry(python=python, repo=repo)
     servers["xanalyzer"] = entry
+    warning = (
+        "interpreter is inside uv's ephemeral cache; install with "
+        "`uv tool install` or pass --python"
+        if _ephemeral_python(python)
+        else None
+    )
 
     backup: Path | None = None
     try:
@@ -82,6 +93,7 @@ def install_mcp(
         "backup": str(backup) if backup else None,
         "other_servers": others,
         "redundant": [name for name in others if name in {"fast-decomp", "rust_ASC"}],
+        "warning": warning,
         "entry": entry,
         "merged": document,
     }
