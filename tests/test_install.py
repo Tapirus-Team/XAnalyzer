@@ -112,6 +112,25 @@ def test_skills_reject_bad_frontmatter(tmp_path):
     assert result["skills"][0]["valid"] is False
 
 
+def test_skills_use_bundled_data_when_repo_has_none(tmp_path, monkeypatch):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    prefix = tmp_path / "prefix"
+    bundled = prefix / "share" / "xanalyzer" / "skills" / "xanalyzer"
+    bundled.mkdir(parents=True)
+    (bundled / "SKILL.md").write_text(
+        "---\nname: xanalyzer\ndescription: test skill\n---\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(install.sysconfig, "get_path", lambda name: str(prefix))
+
+    target = tmp_path / "installed"
+    result = install.install_skills(repo, target)
+
+    assert result["ok"] is True
+    assert (target / "xanalyzer" / "SKILL.md").is_file()
+
+
 def test_cli_install_mcp_dry_run(tmp_path, capsys):
     from xanalyzer.cli import main
 
@@ -123,3 +142,26 @@ def test_cli_install_mcp_dry_run(tmp_path, capsys):
     assert payload["dry_run"] is True
     assert payload["entry"]["args"] == ["-m", "xanalyzer.mcp_server"]
     assert not path.exists()
+
+
+def test_cli_install_mcp_python_override(tmp_path, capsys):
+    from xanalyzer.cli import main
+
+    python = tmp_path / "python.exe"
+    path = tmp_path / "mcp.json"
+    code = main(
+        [
+            "install",
+            "mcp",
+            "--path",
+            str(path),
+            "--python",
+            str(python),
+            "--dry-run",
+            "--json",
+        ]
+    )
+
+    assert code == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["entry"]["command"] == str(python)

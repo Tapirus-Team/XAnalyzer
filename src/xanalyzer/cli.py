@@ -184,6 +184,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_install_mcp = install_sub.add_parser("mcp", help="merge the xanalyzer MCP entry")
     _json_flag(p_install_mcp)
     p_install_mcp.add_argument("--path", help="mcp.json (default: ~/.omp/agent/mcp.json)")
+    p_install_mcp.add_argument("--python", help="interpreter for the MCP command (default: current)")
     p_install_mcp.add_argument("--dry-run", action="store_true", help="print the merged JSON without writing")
     p_install_mcp.set_defaults(func=cmd_install)
 
@@ -241,9 +242,10 @@ def cmd_install(args: argparse.Namespace) -> int:
     repo = Settings.load().repo
     if args.install_target == "mcp":
         path = Path(args.path).expanduser() if args.path else install_mod.default_mcp_path()
+        python = Path(args.python).expanduser() if args.python else Path(sys.executable)
         result = install_mod.install_mcp(
             path,
-            python=Path(sys.executable),
+            python=python,
             repo=repo,
             dry_run=args.dry_run,
         )

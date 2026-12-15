@@ -73,6 +73,24 @@ uv run xa doctor --json
 
 `bootstrap.py` creates `.venv`, installs this package, builds missing 3rdparty tools, and copies them to `bin/`. `xa doctor --json` is the source of truth for what can actually run.
 
+### Install with uvx
+
+Run the CLI without a checkout:
+
+```powershell
+uvx --from git+https://github.com/Tapirus-Team/XAnalyzer xa --version
+uvx --from git+https://github.com/Tapirus-Team/XAnalyzer xa doctor
+```
+
+For a persistent installation (required before `xa install mcp` records the interpreter), use:
+
+```powershell
+uv tool install git+https://github.com/Tapirus-Team/XAnalyzer
+xa install mcp
+```
+
+`uvx` installs the Python CLI and bundled skills; the native toolchain is not bundled. Missing tools are reported by `xa doctor` and analysis stages record `NOT_RUN`. Build the tools once from a checkout with `python scripts/bootstrap.py`, or point the `XA_*` variables at existing binaries. After the package is published to PyPI, `uvx xanalyzer` is equivalent.
+
 ## Commands
 
 | Command | Purpose |
@@ -107,7 +125,7 @@ Path resolution order is environment variable > `config/xanalyzer.toml` > auto-d
 
 | Variable | Effect |
 |---|---|
-| `XA_HOME` | repository root |
+| `XA_HOME` | data root (checkout root; installed default: `~/.xanalyzer`) |
 | `XA_WORKSPACES` | workspace root |
 | `XA_FASTDECOMP` / `XA_RUST_ASC` / `XA_VMP_UNPACK` / `XA_UNTHEMIDATOR` / `XA_EMU` | override the corresponding tool path |
 | `XA_ALLOW_HOST_EXEC=1` | equivalent to `--allow-host-exec` (runs patched images in `devirt verify`) |
@@ -131,6 +149,8 @@ The entry written by the installer:
 ```
 
 The installer backs up the existing `mcp.json` as `mcp.json.bak-<timestamp>` and leaves other servers untouched. It does not delete standalone `fast-decomp` / `rust_ASC` entries, but XAnalyzer already proxies those capabilities, so mounting both duplicates tools.
+
+`uvx` runs from an ephemeral environment. Install persistently with `uv tool install git+https://github.com/Tapirus-Team/XAnalyzer` before `xa install mcp`, or pass `--python <interpreter>` to use an existing environment.
 
 17 tools: `xa_doctor`, `xa_init`, `xa_status`, `xa_triage`, `xa_route`, `xa_strings`, `xa_unpack`, `xa_devirt`, `xa_emu`, `xa_fd`, `xa_apk`, `xa_yara_suggest`, `xa_yara_compile`, `xa_yara_scan`, `xa_yara_validate`, `xa_report`, `xa_pipeline`.
 
@@ -304,6 +324,24 @@ uv run xa doctor --json
 
 `bootstrap.py` 创建 `.venv`、安装本包、构建缺失的 3rdparty 工具并复制到 `bin/`。能否真正跑起来以 `xa doctor --json` 为准。
 
+### 用 uvx 安装
+
+不克隆仓库直接运行：
+
+```powershell
+uvx --from git+https://github.com/Tapirus-Team/XAnalyzer xa --version
+uvx --from git+https://github.com/Tapirus-Team/XAnalyzer xa doctor
+```
+
+需要持久安装（`xa install mcp` 要记录解释器路径）时：
+
+```powershell
+uv tool install git+https://github.com/Tapirus-Team/XAnalyzer
+xa install mcp
+```
+
+`uvx` 只安装 Python CLI 与内置 skill，不包含 native 工具链。缺失的工具由 `xa doctor` 报告，分析 stage 记 `NOT_RUN`。需要时从源码仓库执行一次 `python scripts/bootstrap.py` 构建工具，或用 `XA_*` 变量指向已有二进制。包发布到 PyPI 后，`uvx xanalyzer` 等价。
+
 ## 常用命令
 
 | 命令 | 作用 |
@@ -338,7 +376,7 @@ uv run xa doctor --json
 
 | 变量 | 作用 |
 |---|---|
-| `XA_HOME` | 仓库根目录 |
+| `XA_HOME` | 数据根目录（源码仓库根；安装后默认 `~/.xanalyzer`） |
 | `XA_WORKSPACES` | workspace 根目录 |
 | `XA_FASTDECOMP` / `XA_RUST_ASC` / `XA_VMP_UNPACK` / `XA_UNTHEMIDATOR` / `XA_EMU` | 覆盖对应工具路径 |
 | `XA_ALLOW_HOST_EXEC=1` | 等价 `--allow-host-exec`（`devirt verify` 运行补丁镜像） |
@@ -362,6 +400,8 @@ uv run xa install mcp             # 写 ~/.omp/agent/mcp.json
 ```
 
 安装器会先备份 `mcp.json` 为 `mcp.json.bak-<timestamp>`，其它 server 原样保留。它不会删除独立的 `fast-decomp` / `rust_ASC` 条目，但 XAnalyzer 已代理同样能力，重复挂载会得到重复工具。
+
+`uvx` 运行在临时环境里。执行 `xa install mcp` 前请先用 `uv tool install git+https://github.com/Tapirus-Team/XAnalyzer` 持久安装，或用 `--python <interpreter>` 指定已有解释器。
 
 17 个工具：`xa_doctor`、`xa_init`、`xa_status`、`xa_triage`、`xa_route`、`xa_strings`、`xa_unpack`、`xa_devirt`、`xa_emu`、`xa_fd`、`xa_apk`、`xa_yara_suggest`、`xa_yara_compile`、`xa_yara_scan`、`xa_yara_validate`、`xa_report`、`xa_pipeline`。
 

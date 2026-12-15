@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 import shutil
+import sysconfig
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -86,10 +87,22 @@ def install_mcp(
     }
 
 
+def _skills_root(repo: Path) -> Path:
+    local = Path(repo) / SKILLS_DIR
+    if local.is_dir():
+        return local
+    # The wheel installs skills under <prefix>/share/xanalyzer; a source checkout wins.
+    bundled = Path(sysconfig.get_path("data")) / "share" / "xanalyzer" / SKILLS_DIR
+    if bundled.is_dir():
+        return bundled
+    raise XaError(
+        f"skills directory not found: {local} or {bundled}",
+        code="install.skills",
+    )
+
+
 def _source_skills(repo: Path) -> list[Path]:
-    root = Path(repo) / SKILLS_DIR
-    if not root.is_dir():
-        raise XaError(f"skills directory not found: {root}", code="install.skills")
+    root = _skills_root(repo)
     skills = sorted(
         child for child in root.iterdir() if child.is_dir() and child.name.startswith(SKILL_PREFIX)
     )

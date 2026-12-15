@@ -40,9 +40,18 @@ class Settings:
 
     @classmethod
     def load(cls) -> "Settings":
-        toml = _read_toml(_repo_root() / "config" / "xanalyzer.toml")
-        repo = _path(os.environ.get("XA_HOME") or toml.get("repo")) or _repo_root()
+        root = _repo_root()
+        # A wheel install has no pyproject.toml beside the package; keep user
+        # workspaces and tool defaults out of the ephemeral site-packages tree.
+        installed = not (root / "pyproject.toml").is_file()
+        default_base = Path.home() / ".xanalyzer" if installed else root
+        home = _path(os.environ.get("XA_HOME"))
+        base = home or default_base
+        toml = _read_toml(base / "config" / "xanalyzer.toml")
+        repo = _path(os.environ.get("XA_HOME") or toml.get("repo")) or base
         repo = repo.resolve()
+        if installed and home is None:
+            repo.mkdir(parents=True, exist_ok=True)
 
         workspaces = _path(os.environ.get("XA_WORKSPACES") or toml.get("workspaces")) or (
             repo / "workspaces"
