@@ -44,7 +44,7 @@ powershell -ExecutionPolicy Bypass -File scripts/install_skills.ps1          # �
 powershell -ExecutionPolicy Bypass -File scripts/install_skills.ps1 -Force   # 覆盖已存在目录
 ```
 
-只复制 `skills/xanalyzer`，不动其它 skill。
+只复制 `skills/xanalyzer*`；安装时清理目标目录里旧的顶层 `xanalyzer-*` skill，不动其它 skill。
 
 ## 读报告 §0 的口径
 
