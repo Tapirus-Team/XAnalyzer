@@ -9,33 +9,6 @@
 
 <p align="center"><strong>English</strong> &nbsp;·&nbsp; <a href="#简体中文">简体中文</a></p>
 
-## Logo
-
-Both directions are kept. **Reticle** is the current primary mark; **Brackets** is the original direction. Lockups ship in light and dark variants; each icon ships as SVG plus 16 px and 24 px PNG.
-
-<p align="center"><strong>Reticle</strong> (current)<br>
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.svg">
-    <img src="assets/logo.svg" alt="Reticle logo" width="300">
-  </picture>
-</p>
-
-<p align="center"><strong>Brackets</strong> (v1)<br>
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/logo-brackets-dark.svg">
-    <img src="assets/logo-brackets.svg" alt="Brackets logo" width="300">
-  </picture>
-</p>
-
-| Mark | Lockup | Icon | 16 px | 24 px |
-|---|---|---|---|---|
-| Reticle | [light](assets/logo.svg) / [dark](assets/logo-dark.svg) | [light](assets/icon.svg) / [dark](assets/icon-dark.svg) | [light](assets/png/reticle-16.png) / [dark](assets/png/reticle-16-dark.png) | [light](assets/png/reticle-24.png) / [dark](assets/png/reticle-24-dark.png) |
-| Brackets | [light](assets/logo-brackets.svg) / [dark](assets/logo-brackets-dark.svg) | [light](assets/icon-brackets.svg) / [dark](assets/icon-brackets-dark.svg) | [light](assets/png/brackets-16.png) / [dark](assets/png/brackets-16-dark.png) | [light](assets/png/brackets-24.png) / [dark](assets/png/brackets-24-dark.png) |
-
-[<img src="assets/png/small-sizes-preview.png" alt="16 px and 24 px marks at 6x" width="720">](assets/png/small-sizes-preview.png)
-
-两种标志都保留：**Reticle** 是当前主标志，**Brackets** 是初版。上表可下载浅色/深色 lockup、图标与 16/24 px PNG。
-
 ## English
 
 XAnalyzer is one toolflow for reverse engineering: triage → packer/protector identification → emulation-based unpacking → decompilation / devirtualization → strings and feature extraction → YARA validation → evidence-backed report.
@@ -266,8 +239,6 @@ Upstream disclaimers apply: these are research tools intended for authorized sec
 ## 简体中文
 
 <p align="center"><a href="#english">English</a> &nbsp;·&nbsp; <strong>简体中文</strong></p>
-
-标志展示、浅色/深色 lockup 与 16/24 px PNG 见上方 [Logo](#logo)。
 
 XAnalyzer 把逆向分析收敛成一条工具流：侦察 → 壳/保护识别 → 模拟执行脱壳 → 反编译/反虚拟化 → 字符串与特征提取 → YARA 校验 → 带证据的报告。
 
