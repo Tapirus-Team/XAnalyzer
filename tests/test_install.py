@@ -157,6 +157,24 @@ def test_install_tools_check_reports_missing(tmp_path):
     assert result["source"] == str(bin_dir)
 
 
+def test_toolchain_uses_custom_vmp_catalog(tmp_path, monkeypatch):
+    from xanalyzer.config import Settings
+    from xanalyzer.toolchain import Toolchain
+
+    custom = tmp_path / "custom"
+    catalog = custom / "vmp-unpack" / "catalog"
+    catalog.mkdir(parents=True)
+    (custom / "vmp-unpack.exe").write_bytes(b"MZ")
+    (catalog / "catalog.json").write_text("{}", encoding="utf-8")
+    (catalog / "ntdll.dll").write_bytes(b"MZ")
+    monkeypatch.setenv("XA_VMP_UNPACK", str(custom / "vmp-unpack.exe"))
+    monkeypatch.setenv("XA_HOME", str(tmp_path / "home"))
+
+    report = Toolchain(Settings.load()).probe()
+
+    assert report["features"]["pe_unpack_vmp"] is True
+
+
 def test_toolchain_uses_bundled_vmp_catalog(tmp_path, monkeypatch):
     from xanalyzer.config import Settings
     from xanalyzer.toolchain import Toolchain

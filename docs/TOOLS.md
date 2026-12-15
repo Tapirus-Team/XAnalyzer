@@ -23,7 +23,7 @@ uvx --from git+https://github.com/Tapirus-Team/XAnalyzer xa install tools --chec
 | `native_decompile` | `bin/fast-decomp.exe` | `decompile:open` 记 NOT_RUN |
 | `emu_pe` | `bin/xa-emu.exe` 且 `--capabilities --json` 返回 `pe=true` | xa-emu 的 PE 模拟不可用，code 模式仍可用 |
 | `emu_unicorn` | Python 包 `unicorn` | PE32、`--bits 32` 与 xa-emu `unsupported` 回退记 NOT_RUN |
-| `pe_unpack_vmp` | `bin/vmp-unpack.exe` + `bin/vmp-unpack/catalog/{catalog.json,ntdll.dll}`（源码仓库缺失时回退 `3rdparty/vmp-lazy-unpack/catalog`） | `unpack.vmp_unavailable` |
+| `pe_unpack_vmp` | `vmp-unpack.exe` 同级的 `vmp-unpack/catalog/{catalog.json,ntdll.dll}`（默认 `bin/`；源码仓库回退 `3rdparty/vmp-lazy-unpack/catalog`） | `unpack.vmp_unavailable` |
 | `pe_unpack_themida` | `bin/unthemidator.exe` 且其目录下有 `catalog.json`、`catalog_32.json` | `unpack.themida_unavailable` |
 | `tvm_devirt` | `.venvs/tvm` 能 import `capstone`、`llvmlite` | TVM stage 记 NOT_RUN |
 | `android` | `bin/rust_ASC.exe` | `apk.unavailable` |

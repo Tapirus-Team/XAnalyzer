@@ -187,10 +187,15 @@ class Toolchain:
     # -- features --------------------------------------------------------
     def _compute_features(self) -> dict[str, bool]:
         s = self.settings
-        vmp_catalog = _first_dir(
+        vmp_path = self.tools["vmp-unpack"].path
+        vmp_catalogs: list[Path] = []
+        if vmp_path is not None:
+            vmp_catalogs.append(vmp_path.parent / "vmp-unpack" / "catalog")
+        vmp_catalogs += [
             s.repo / "bin" / "vmp-unpack" / "catalog",
             s.repo / "3rdparty" / "vmp-lazy-unpack" / "catalog",
-        )
+        ]
+        vmp_catalog = _first_dir(*vmp_catalogs)
         unthemidator_dir = (
             self.tools["unthemidator"].path.parent
             if self.tools["unthemidator"].path
